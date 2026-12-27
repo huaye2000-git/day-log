@@ -9,6 +9,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
+const APP_VERSION = "10"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", crashId: null, lookEnd: todayNow(), more: false, act: null, saveError: false, justCrashed: false };
@@ -156,7 +157,7 @@ function todayView() {
         h("button", { type: "button", class: "round", onclick: () => goto(-1), "aria-label": "Day before", key: "prev" }, ICONS.back()),
         h("div", {}, h("h1", { tabindex: "-1" }, dayName(S.day)), h("p", {}, L.formatDate(S.day, { weekday: "long", month: "long", day: "numeric" }))),
         h("button", { type: "button", class: "round", onclick: () => goto(1), "aria-label": "Day after", disabled: S.day >= S.today, key: "next" }, ICONS.next()))),
-    crash ? h("p", { class: "note-line" }, "Marked as a crash day. Everything here can wait.") : null,
+    crash ? h("p", { class: "note-line" }, "Marked as a crash day. Everything here can wait. ", btn("Change", () => crashSheet(crash.id), "link inline", { key: "crash-change", "aria-label": "Change or remove this crash" })) : null,
     question("energy", S.day === S.today ? "How much energy did you have today?" : "How much energy did you have?", { cls: "five big", mark: battery }),
     day.energy === 1 ? h("p", { class: "enough", role: "status" }, "Saved. That's enough.") : null,
     activityQuestion(day),
@@ -169,6 +170,7 @@ function todayView() {
     h("section", { class: "more" },
       h("button", { type: "button", class: "more-btn", "aria-expanded": String(S.more), onclick: () => { S.more = !S.more; render(); }, key: "more" }, S.more ? "Less" : "More", h("span", {}, moreHint(day))),
       S.more ? moreBody() : null),
+    updateNote(),
   ];
   return items;
 }
@@ -316,7 +318,7 @@ function crashView() {
     h("div", { class: "crash-actions" },
       c.start === S.today || c.confirmed.includes(S.today) ? null : btn("Still in it today", () => commit(L.confirmCrashDay(S.data, L.openCrash(S.data), S.today), { message: "Saved. Nothing else to do." }), "btn soft wide"),
       btn("It's over", endSheet, "btn soft wide"),
-      S.justCrashed ? btn("I pressed this by mistake", undoCrash, "link") : null,
+      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link") : null,
       btn("Close", leave, "link", { key: "leave" })));
 }
 
@@ -390,7 +392,8 @@ function crashSheet(id) {
         const next = c.end ? L.endCrash(S.data, { ...c, start }, end, S.today) : L.moveCrashStart(S.data, c, start, S.today);
         close(); commit(next, { message: "Dates saved", undo: true });
       }), "btn soft wide"),
-      btn("Delete this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash deleted", undo: true }); }, "link danger"),
+      btn("Remove this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash removed", undo: true }); }, "link danger"),
+      h("p", { class: "hint" }, "Removing it only takes away the crash mark. Everything logged on those days stays."),
     ];
   });
 }
@@ -501,14 +504,19 @@ function parentSheet() {
   ], { closeLabel: "Done", onclose: () => render() });
 }
 
-const lookPicker = () => h("div", { class: "looks", role: "group", "aria-label": "Look" }, Object.entries(L.LOOKS).map(([k, name]) =>
-  h("button", { type: "button", class: `look look-${k}`, "aria-pressed": String(S.data.settings.look === k), key: `look-${k}`, onclick: () => { commit({ ...S.data, settings: { ...S.data.settings, look: k } }); refreshSheets(); } }, h("i", {}), h("span", {}, name))));
+const setting = change => { commit({ ...S.data, settings: { ...S.data.settings, ...change } }); refreshSheets(); };
+const lookPicker = () => [h("div", { class: "looks", role: "group", "aria-label": "Look" }, Object.entries(L.LOOKS).map(([k, name]) =>
+  h("button", { type: "button", class: `look look-${k}`, "aria-pressed": String(S.data.settings.look === k), key: `look-${k}`, onclick: () => setting({ look: k }) }, h("i", { "data-look": k, "data-shade": shade() }), h("span", {}, name)))),
+  chips("shade", Object.entries(L.SHADES), v => S.data.settings.shade === v, v => setting({ shade: v }), { cls: "three", label: "Light or dark" })];
 
 function settingsSheet() {
   sheet("Settings", close => {
     const d = S.data, active = L.detailOn(d, S.today);
     return [
       h("h3", {}, "Look"), lookPicker(),
+      h("h3", {}, "Text size"),
+      chips("text", Object.entries(L.TEXT_SIZES), v => d.settings.text === v, v => setting({ text: v }), { cls: "two", label: "Text size" }),
+      h("p", { class: "hint" }, "This is on top of the Text Size set for the whole phone."),
       h("h3", {}, "My activities"),
       btn("Edit my list", activityListSheet, "btn soft wide"),
       h("h3", {}, "My crash plan"),
@@ -525,6 +533,8 @@ function settingsSheet() {
       h("h3", {}, "Privacy"),
       h("p", { class: "hint" }, "What you log stays on this phone unless you share a summary or save a backup. No account, no tracking. Anyone who can unlock this phone can open this app."),
       btn("Delete everything", deleteSheet, "link danger"),
+      h("p", { class: "hint" }, `Version ${APP_VERSION}. The app looks for a new one each time it's opened online.`),
+      updateNote(),
       demo ? h("p", {}, h("a", { href: location.pathname }, "Leave the sample")) : h("p", {}, h("a", { href: "?sample" }, "Look around with sample entries")),
     ];
   });
@@ -598,8 +608,21 @@ function dock() {
     h("button", { type: "button", class: "crash-btn", onclick: pressCrash, key: "crash" }, ICONS.crash(), h("span", {}, L.openCrash(S.data) ? "My crash plan" : "I'm in a crash")), tab("look", "Look back", ICONS.look));
 }
 
+const phoneIsLight = matchMedia("(prefers-color-scheme: light)");
+// Her choice for everything except the crash screen, which is always dark.
+const shade = () => S.view === "crash" ? "dark" : S.data.settings.shade !== "auto" ? S.data.settings.shade : phoneIsLight.matches ? "light" : "dark";
+function paint(look) {
+  const root = document.documentElement;
+  Object.assign(root.dataset, { look, shade: shade() });
+  // The stylesheet starts from the iPhone's own Text Size. Her choice here scales that, and everything is sized from it.
+  root.style.fontSize = "";
+  const phone = parseFloat(getComputedStyle(root).fontSize), size = phone * { small: .9, medium: 1, large: 1.2, xl: 1.4 }[S.data.settings.text];
+  if (size !== phone) root.style.fontSize = `${size < phone ? Math.max(size, Math.min(phone, 14)) : Math.max(phone, Math.min(size, 30))}px`;
+  root.toggleAttribute("data-roomy", innerWidth / parseFloat(getComputedStyle(root).fontSize) < 20);
+}
+
 function render(top = false) {
-  document.documentElement.dataset.look = S.data.settings.look;
+  paint(S.data.settings.look);
   keepFocus(document.body, () => {
     const content = S.view === "crash" ? crashView() : S.view === "look" ? lookView() : todayView();
     app.replaceChildren(
@@ -612,7 +635,7 @@ function render(top = false) {
 }
 
 function installPage() {
-  document.documentElement.dataset.look = "night";
+  paint(S.data.settings.look);
   app.replaceChildren(h("main", { class: "install" }, h("h1", {}, "Put Day Log on the Home Screen"),
     h("p", {}, "It has to live there so entries are kept in one place."),
     h("ol", {}, h("li", {}, "In Safari, tap the Share button (the square with an arrow). If you don't see it, tap the three dots first, then Share."), h("li", {}, "Scroll down and tap Add to Home Screen."), h("li", {}, "If you see Open as Web App, keep it on. Then tap Add."), h("li", {}, "Open Day Log from the Home Screen.")),
@@ -621,10 +644,19 @@ function installPage() {
 
 // Every sheet in the app is a <dialog>, which iPhones have had since iOS 15.4.
 function updatePage() {
-  document.documentElement.dataset.look = "night";
+  paint(S.data.settings.look);
   app.replaceChildren(h("main", { class: "install" }, h("h1", {}, "This iPhone needs an update first"),
     h("p", {}, "Day Log needs iOS 15.4 or newer."),
     h("ol", {}, h("li", {}, "Open Settings, then General, then Software Update."), h("li", {}, "Install the update."), h("li", {}, "Open Day Log again."))));
+}
+
+// Updates replace the app's files only. Entries are kept separately in the phone's storage.
+let newVersion = null;
+const updateNote = () => newVersion && !demo ? h("p", { class: "note-line" }, "A new version is ready. Your entries stay as they are. ", btn("Update now", updateNow, "link inline")) : null;
+async function updateNow() {
+  await persist();
+  navigator.serviceWorker.addEventListener("controllerchange", () => location.reload(), { once: true });
+  newVersion.postMessage("update");
 }
 
 function checkDay() {
@@ -652,12 +684,18 @@ async function start() {
   render();
   if (!S.data.settings.welcomed) welcome();
   if (!demo) navigator.storage?.persist?.().catch(() => {});
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkDay(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { paint(S.data.settings.look); checkDay(); } });
   setInterval(checkDay, 60000);
+  phoneIsLight.addEventListener("change", () => { paint(S.data.settings.look); refreshSheets(); });
 }
 
 // On a developer's own computer the offline copy only gets in the way, unless a test asks for it.
 if ("serviceWorker" in navigator && (!["localhost", "127.0.0.1"].includes(location.hostname) || params.has("sw"))) {
-  navigator.serviceWorker.register("sw.js").catch(() => {});
+  navigator.serviceWorker.register("sw.js").then(reg => {
+    const look = () => { if (reg.waiting && navigator.serviceWorker.controller && newVersion !== reg.waiting) { newVersion = reg.waiting; if (app.querySelector("main:not(.install)")) render(); refreshSheets(); } };
+    reg.addEventListener("updatefound", () => reg.installing?.addEventListener("statechange", look));
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") reg.update().catch(() => {}); });
+    look();
+  }).catch(() => {});
 }
 start();

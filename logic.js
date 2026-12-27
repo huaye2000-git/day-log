@@ -33,7 +33,9 @@ export const STARTER_ACTIVITIES = ["School", "Homework", "Shower", "Friends", "O
 const MAX_MINS = 16 * 60, MAX_ACTIVITIES = 40;
 export const HELPED = [["no", "No"], ["bit", "A bit"], ["yes", "Yes"]];
 export const SETS = { sleep: "Sleep", headache: "Headache", symptoms: "Symptoms" };
-export const LOOKS = { night: "Night sky", journal: "Warm journal", dusk: "Soft dusk", pink: "Pink blossom" };
+export const LOOKS = { pink: "Pink blossom", night: "Quiet sky", journal: "Warm journal", dusk: "Soft dusk" };
+export const SHADES = { light: "Light", dark: "Dark", auto: "Same as phone" };
+export const TEXT_SIZES = { small: "Small", medium: "Medium", large: "Large", xl: "Extra large" };
 
 const HOURS = ["sleep", "naps", "rest"];
 const TIMES = ["inBed", "asleep", "awake", "gotUp"];
@@ -51,7 +53,7 @@ export function emptyData() {
   return {
     format: FORMAT, version: VERSION, days: {}, crashes: [],
     activities: STARTER_ACTIVITIES, plan: { steps: STARTER_PLAN, signs: "" }, detail: null,
-    settings: { look: "night", period: false, welcomed: false, lastBackup: null },
+    settings: { look: "pink", shade: "light", text: "medium", period: false, welcomed: false, lastBackup: null },
   };
 }
 
@@ -407,7 +409,11 @@ export function readData(raw, today) {
   if (t && Object.hasOwn(SETS, t.set) && isISO(t.start) && isISO(t.end)) data.detail = { set: t.set, start: t.start, end: t.end };
   const s = raw.settings || {};
   data.settings = {
-    look: Object.hasOwn(LOOKS, s.look) ? s.look : "night", period: s.period === true, welcomed: s.welcomed === true,
+    look: Object.hasOwn(LOOKS, s.look) ? s.look : "pink",
+    // Before there was a choice, only pink followed the phone. Keep what she was used to.
+    shade: Object.hasOwn(SHADES, s.shade) ? s.shade : s.welcomed !== true ? "light" : s.look === "pink" ? "auto" : "dark",
+    text: Object.hasOwn(TEXT_SIZES, s.text) ? s.text : "medium",
+    period: s.period === true, welcomed: s.welcomed === true,
     lastBackup: isISO(s.lastBackup) ? s.lastBackup : null,
   };
   return data;
