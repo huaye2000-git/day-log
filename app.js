@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "19"; // Same number as VERSION in sw.js.
+const APP_VERSION = "20"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
@@ -34,7 +34,7 @@ function h(tag, props = {}, ...kids) {
 const btn = (label, onclick, cls = "btn", extra = {}) => h("button", { type: "button", class: cls, onclick, key: extra.key || label, ...extra }, label);
 const icon = (...paths) => h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: "icon" }, paths.map(d => h("path", { d })));
 const ICONS = {
-  back: () => icon("M15 5l-7 7 7 7"), next: () => icon("M9 5l7 7-7 7"),
+  back: () => icon("M15 5l-7 7 7 7"), next: () => icon("M9 5l7 7-7 7"), down: () => icon("M5 9l7 7 7-7"),
   gear: () => icon("M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"), heart: () => icon("M12 20s-7.5-4.7-7.5-10.2A4.1 4.1 0 0 1 12 7.4a4.1 4.1 0 0 1 7.5 2.4C19.5 15.3 12 20 12 20z"),
   energy: () => icon("M13 3L6 13.5h5L10 21l8-11h-5.4z"), moon: () => icon("M19.5 14.2A8 8 0 1 1 10 4.3a6.4 6.4 0 0 0 9.5 9.9z"), did: () => icon("M4.5 7l2 2 3-3.5M13 7.5h7M4.5 16l2 2 3-3.5M13 16.5h7"),
   body: () => icon("M12 6.6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 10.5h12M12 10.5v5M12 15.5l-3 6M12 15.5l3 6"), more: () => icon("M5 12h.01M12 12h.01M19 12h.01"),
@@ -113,6 +113,20 @@ function hoursRow(field, title, start, hint) {
         h("option", { value: "", selected: blank }, "Not set"), Array.from({ length: 49 }, (_, i) => i / 2).map(v => h("option", { value: v, selected: v === value }, hoursText(v)))),
       step(0.5, "half an hour more", "+", "more"))),
     hint ? h("p", { class: "hint" }, hint) : null);
+}
+
+// For longer lists. One answer: a real menu, so the iPhone shows its own picker.
+const menu = (key, options, value, onPick, { empty, ...rest }) => h("span", { class: "pick" },
+  h("select", { class: value === undefined ? "blank" : "", key, onchange: e => onPick(e.target.value || undefined), ...rest },
+    empty ? h("option", { value: "", selected: value === undefined }, empty) : null, options.map(([v, text]) => h("option", { value: v, selected: v === value }, text))), ICONS.down());
+
+// Several answers: a closed row that shows what's chosen, and opens into a list with boxes to tick.
+function tickList(key, options, chosen, { open, onOpen, onPick, text, labelledby }, ...more) {
+  return h("div", { class: "ticks" },
+    h("button", { type: "button", class: "ticks-btn", "aria-expanded": String(open), "aria-labelledby": `${labelledby} ${key}-now`, onclick: onOpen, key: `${key}-open` }, h("span", { id: `${key}-now`, class: text ? "" : "blank" }, text || "Choose or type your own"), ICONS.down()),
+    open ? h("div", { class: "ticks-list", role: "group", "aria-labelledby": labelledby }, more,
+      options.map(([v, name]) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: chosen.includes(v), key: `${key}:${v}`, onchange: () => onPick(v) }), h("span", {}, name))),
+      btn("Done", onOpen, "btn soft wide", { key: `${key}-close` })) : null);
 }
 
 // Typing saves on each keystroke without redrawing, so the keyboard and cursor stay put.
@@ -354,11 +368,12 @@ function crashView() {
 // Only the first day in a row asks how it started; after that, just how bad the day was.
 function crashSheet(iso) {
   const today = iso === S.today;
+  let listOpen = false;
   sheet(today ? "Today's crash" : `Crash on ${L.formatDate(iso)}`, close => {
     const c = L.crashOn(S.data, iso);
     if (!c) return [];
     const save = change => { commit(L.updateCrash(S.data, iso, change)); refreshSheets(); };
-    const around = c.around || [], begins = L.startsCrash(S.data, iso) || c.part || c.time || c.around;
+    const around = c.around || [], begins = L.startsCrash(S.data, iso) || c.part || c.time || c.around || c.other;
     return [
       h("p", { class: "hint" }, "All of this is optional, and it saves as you go."),
       h("section", { class: "q" }, h("h3", { id: "c-worst" }, today ? "How bad has it been today?" : "How bad was it that day?"),
@@ -370,12 +385,16 @@ function crashSheet(iso) {
         chips("lasted", L.CRASH_LASTED, v => c.lasted === v, v => save({ lasted: c.lasted === v ? undefined : v }), { cls: "two", labelledby: "c-lasted" })),
       begins ? [
         h("section", { class: "q" }, h("h3", { id: "c-start" }, "When did it start?"),
-          chips("part", L.CRASH_PARTS, v => c.part === v, v => save({ part: c.part === v ? undefined : v }), { cls: "three", labelledby: "c-start" }),
-          h("div", { class: "exact" }, h("label", { class: "field time" }, h("span", {}, "Or an exact time"), h("input", { type: "time", value: c.time || "", onchange: e => save({ time: e.target.value || undefined }), key: "c-time" })),
+          h("div", { class: "exact" }, h("label", { class: "field" }, h("span", {}, "Part of the day"), menu("part", L.CRASH_PARTS, c.part, v => save({ part: v }), { empty: "Choose" })),
+            h("label", { class: "field time" }, h("span", {}, "Or exact time"), h("input", { type: "time", value: c.time || "", onchange: e => save({ time: e.target.value || undefined }), key: "c-time" })),
             today && !c.time && !c.part ? btn("Just now", () => save({ time: new Date().toTimeString().slice(0, 5) }), "btn soft") : null)),
         h("section", { class: "q" }, h("h3", { id: "c-around" }, "What was going on when it started?"),
           h("p", { class: "hint" }, "Just what was happening then. Crashes often start a day or two after doing too much, so this may not be the cause, and it isn't anyone's fault."),
-          chips("around", L.CRASH_AROUND, v => around.includes(v), v => save({ around: around.includes(v) ? around.filter(x => x !== v) : [...around, v] }), { labelledby: "c-around" }))] : null,
+          tickList("around", L.CRASH_AROUND, around, {
+            open: listOpen, onOpen: () => { listOpen = !listOpen; refreshSheets(); }, text: L.aroundText(c), labelledby: "c-around",
+            onPick: v => save({ around: around.includes(v) ? around.filter(x => x !== v) : [...around, v] }),
+          }, h("label", { class: "field" }, h("span", {}, "In your own words"),
+            h("input", { type: "text", maxlength: 200, placeholder: "Type anything, or tick below", autocomplete: "off", key: "around-other", value: c.other || "", oninput: e => { S.data = L.updateCrash(S.data, iso, { other: e.target.value }); persist(); } }))))] : null,
       h("label", { class: "field" }, h("span", {}, "Anything else?"),
         h("textarea", { rows: 2, maxlength: 1000, placeholder: "Only you see this unless you share it", key: "c-note", value: c.note || "", oninput: e => { S.data = L.updateCrash(S.data, iso, { note: e.target.value }); persist(); } })),
       btn("See the days before", () => beforeSheet(L.crashes(S.data).find(x => x.start <= iso && x.end >= iso).start), "btn soft wide"),
@@ -629,9 +648,8 @@ async function removePhoto() {
 function backgroundPicker() {
   const now = background(), set = S.data.settings;
   const file = (label, cls) => h("label", { class: `${cls} file` }, h("span", {}, label), h("input", { type: "file", accept: "image/*", "aria-label": label, onchange: e => choosePhoto(e.target), key: "photo-file" }));
-  const group = chips("bg", Object.entries(L.BACKGROUNDS).filter(([k]) => k !== "photo" || S.photo), v => now === v, v => setting({ bg: v }), { cls: "two", labelledby: "t-bg" });
-  if (!S.photo) group.append(file("Use my photo", "chip add"));
-  return [group,
+  return [menu("bg", Object.entries(L.BACKGROUNDS).filter(([k]) => k !== "photo" || S.photo), now, v => setting({ bg: v }), { "aria-labelledby": "t-bg" }),
+    S.photo ? null : file("Use my photo", "btn soft wide own-photo"),
     now === "none" ? null : h("div", { class: "field part" }, h("span", { id: "t-strong" }, "How strong"), chips("bgStrength", Object.entries(L.BG_STRENGTHS), v => set.bgStrength === v, v => setting({ bgStrength: v }), { cls: "two", labelledby: "t-strong" })),
     now === "photo" ? [
       h("label", { class: "field" }, h("span", {}, "Which part shows"), h("input", { type: "range", min: 0, max: 100, step: 5, value: set.bgPosition, key: "bg-position", oninput: e => place(+e.target.value), onchange: e => setting({ bgPosition: +e.target.value }) })),

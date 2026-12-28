@@ -250,6 +250,8 @@ function crashDetails(raw) {
   if (CRASH_LASTED.some(o => o[0] === raw.lasted)) out.lasted = raw.lasted;
   const around = CRASH_AROUND.map(o => o[0]).filter(k => Array.isArray(raw.around) && raw.around.includes(k));
   if (around.length) out.around = around;
+  const other = cleanText(raw.other, 200);
+  if (other) out.other = other;
   const note = cleanText(raw.note, 1000);
   if (note) out.note = note;
   return out;
@@ -269,13 +271,15 @@ export function clockText(t) {
   return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
 }
 
+export const aroundText = c => [...(c.around || []).map(k => labelOf(CRASH_AROUND, k)), c.other?.trim()].filter(Boolean).join(", ");
+
 export function crashFacts(c) {
   const worst = CRASH_WORST.find(o => o[0] === c.worst);
   return [
     c.time ? ["Started", `around ${clockText(c.time)}`] : c.part && ["Started", c.part === "unsure" ? "time not known" : labelOf(CRASH_PARTS, c.part).toLowerCase()],
     worst && ["At its worst", `${worst[1]} (${worst[2].charAt(0).toLowerCase() === "i" ? worst[2] : worst[2].charAt(0).toLowerCase() + worst[2].slice(1)})`],
     c.lasted && ["Lasted", labelOf(CRASH_LASTED, c.lasted).toLowerCase()],
-    c.around && ["Going on when it started", c.around.map(k => labelOf(CRASH_AROUND, k)).join(", ")],
+    (c.around || c.other) && ["Going on when it started", aroundText(c)],
     c.note && ["Her note", c.note],
   ].filter(Boolean);
 }

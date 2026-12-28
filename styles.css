@@ -199,12 +199,18 @@ dialog .card { background: var(--card); }
 .plan { list-style: none; margin: 1.1rem 0 1.6rem; padding: 0; display: grid; gap: 1.05rem; font-size: 1.15rem; line-height: 1.4; } .plan li { padding-left: 1rem; border-left: 2px solid var(--line); overflow-wrap: anywhere; }
 .crash-actions { margin-top: 1.3rem; display: grid; gap: .1rem; } .crash-actions .btn { background: var(--card); } .crash-actions .quiet { color: var(--muted); }
 
+/* menus and tick lists, for longer sets of choices */
+.pick { position: relative; display: block; } .pick select { width: 100%; padding: 0 2.4rem 0 .9rem; text-align: left; -moz-text-align-last: left; text-align-last: left; border-radius: min(var(--r), 14px); text-overflow: ellipsis; } .pick .icon { position: absolute; right: .8rem; top: 50%; width: 1.1rem; height: 1.1rem; margin-top: -.55rem; pointer-events: none; }
+.ticks { border: 1px solid var(--line); border-radius: min(var(--r), 14px); background: var(--card); }
+.ticks-btn { width: 100%; min-height: 48px; display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .6rem .8rem .6rem .9rem; border: 0; background: none; text-align: left; font-weight: 600; } .ticks-btn .blank { color: var(--muted); font-weight: 400; } .ticks-btn span { min-width: 0; overflow-wrap: anywhere; } .ticks-btn .icon { width: 1.1rem; height: 1.1rem; } .ticks-btn[aria-expanded="true"] .icon { transform: rotate(180deg); }
+.ticks-list { padding: 0 .9rem .3rem; border-top: 1px solid var(--line); } .ticks-list .field { margin: .8rem 0 .4rem; } .btn.own-photo { margin-top: .7rem; }
+
 /* what she says about a crash */
 .levels { display: grid; gap: .5rem; }
 .level { min-height: 56px; display: flex; align-items: center; gap: .8rem; padding: .55rem .9rem; border-radius: min(var(--r), 16px); border: 1px solid var(--line); background: var(--card); text-align: left; line-height: 1.25; } .level > span { display: grid; gap: .1rem; } .level small { font-size: max(.9rem, 11px); }
 .level[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .dots { flex: none; display: grid; grid-template-columns: repeat(2, .6rem); gap: .22rem; } .dots b { width: .6rem; height: .6rem; border-radius: 50%; border: 1.5px solid currentColor; } .dots b.full { background: currentColor; }
-.levels + .note-line { margin: .6rem 0 0; } .part { display: grid; margin-top: .8rem; } .exact { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; margin-top: .8rem; } .exact .field { flex: 1 1 9rem; margin: 0; }
+.levels + .note-line { margin: .6rem 0 0; } .part { display: grid; margin-top: .8rem; } .exact { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; margin-top: .8rem; } .exact .field { flex: 1 1 8.5rem; min-width: 0; margin: 0; } .exact .btn { flex: 1 1 100%; }
 
 /* sheets */
 dialog { border: 0; padding: 0; margin: auto auto 0; width: 100%; max-width: 34rem; max-height: 92vh; max-height: 92dvh; overflow: auto; overscroll-behavior: contain; color: var(--text); background: var(--bg); border-radius: 26px 26px 0 0; border-top: 1px solid var(--line); font-family: var(--font); }
