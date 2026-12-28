@@ -183,10 +183,15 @@ dialog .card { background: var(--card); }
 
 /* graphs */
 .view-look .head + .chips { margin-bottom: .8rem; } .view-look .head + .chips .chip:not([aria-pressed="true"]) { background: var(--card); }
-.graphs figure { margin: 0 0 .9rem; } .graphs figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 .8rem; margin-bottom: .3rem; } .graphs figcaption span { color: var(--accent); font-size: max(.88rem, 11px); font-weight: 600; }
-.plot { display: grid; grid-template-columns: 3.9rem minmax(0, 1fr); gap: .5rem; } .axis { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: max(.72rem, 10.5px); line-height: 1.1; text-align: right; }
-.plot svg { display: block; width: 100%; height: max(3.6rem, 52px); } .plot .grid { fill: none; stroke: var(--line); stroke-width: 1; opacity: .35; vector-effect: non-scaling-stroke; } .plot .bars-fill { fill: var(--accent); } .plot .unrated { opacity: .5; } .plot .shade { fill: var(--accent); opacity: .2; }
-.dates { margin: -.4rem 0 .8rem; } .dates > div:last-child { display: flex; justify-content: space-between; color: var(--muted); font-size: max(.78rem, 10.5px); }
+/* Titles and scales stay put; the bars scroll in a layer beside them. Both use these heights, so they always line up. */
+.timeline { --cap: 1.7rem; --plot: max(3.6rem, 52px); --side: 4.4rem; position: relative; margin-bottom: .6rem; }
+.timeline figure { margin: 0 0 .7rem; } .timeline figcaption { height: var(--cap); display: flex; justify-content: space-between; align-items: baseline; gap: .6rem; white-space: nowrap; line-height: 1.2; } .timeline figcaption span { color: var(--accent); font-size: max(.88rem, 11px); font-weight: 600; }
+.axis { width: calc(var(--side) - .5rem); height: var(--plot); display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: max(.72rem, 10.5px); line-height: 1.1; text-align: right; }
+.scroller { position: absolute; inset: 0 0 0 var(--side); overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: none; } .scroller::-webkit-scrollbar { display: none; }
+.track { display: flex; } .month { flex: none; display: flex; flex-direction: column; } .month svg { flex: none; display: block; width: 100%; height: var(--plot); margin: var(--cap) 0 .7rem; }
+.when-row { position: relative; height: 1.5rem; margin-top: -.3rem; color: var(--muted); font-size: max(.78rem, 10.5px); } .when-row span { position: absolute; top: 0; padding-left: .2rem; border-left: 1px solid var(--line); white-space: nowrap; line-height: 1.4; } .when-row .near { padding: 0 .2rem 0 0; border: 0; border-right: 1px solid var(--line); transform: translateX(-100%); }
+.month .grid { fill: none; stroke: var(--line); stroke-width: 1; opacity: .35; vector-effect: non-scaling-stroke; } .bars-fill { fill: var(--accent); } .unrated { opacity: .5; } .shade { fill: var(--accent); opacity: .2; }
+[data-roomy] .timeline { --cap: 2.9rem; } [data-roomy] .timeline figcaption { flex-direction: column; justify-content: flex-end; align-items: flex-start; gap: 0; }
 
 /* crash screen */
 .crash-mode { background: #0a090d; color: #bdb8c4; }

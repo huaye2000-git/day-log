@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "17"; // Same number as VERSION in sw.js.
+const APP_VERSION = "18"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
@@ -366,6 +366,8 @@ function crashSheet(iso) {
           h("button", { type: "button", class: "level", "aria-pressed": String(c.worst === v), key: `worst:${v}`, onclick: () => save({ worst: c.worst === v ? undefined : v }) },
             h("i", { class: "dots", "aria-hidden": "true" }, [1, 2, 3, 4].map(n => h("b", { class: n <= v ? "full" : "" }))), h("span", {}, h("b", {}, title), h("small", {}, text))))),
         c.worst === 4 ? h("p", { class: "note-line" }, "If you can't manage eating, drinking or the bathroom, tell a parent now. ", btn("When to get help", helpSheet, "link inline", { key: "worst-help" })) : null),
+      h("section", { class: "q" }, h("h3", { id: "c-lasted" }, today ? "How much of the day has it lasted?" : "How much of the day did it last?"),
+        chips("lasted", L.CRASH_LASTED, v => c.lasted === v, v => save({ lasted: c.lasted === v ? undefined : v }), { cls: "two", labelledby: "c-lasted" })),
       begins ? [
         h("section", { class: "q" }, h("h3", { id: "c-start" }, "When did it start?"),
           chips("part", L.CRASH_PARTS, v => c.part === v, v => save({ part: c.part === v ? undefined : v }), { cls: "three", labelledby: "c-start" }),
@@ -402,47 +404,109 @@ function beforeSheet(start) {
 // ---------- Look back ----------
 const pageHead = (title, ...rest) => h("header", { class: "head" }, art(), h("div", { class: "title-row" }, h("h1", { tabindex: "-1" }, title), helpBtn()), rest);
 
-// Every graph shares one timeline, with crash days shaded through all of them, so they can be read together.
+// The graphs are one long timeline from her first entry to today. She swipes it sideways; the dates on top, the ranges
+// and the day list follow. It always reaches back three months, so earlier days can be opened and filled in.
+const lookStart = () => { const first = Object.keys(S.data.days).sort()[0], back = L.addDays(S.today, -90); return first && first < back ? first : back; };
+const holdLook = iso => { const least = L.addDays(lookStart(), S.span - 1); return iso > S.today ? S.today : iso < least ? least : iso; };
+function lookRange() {
+  const from = L.addDays(S.lookEnd, 1 - S.span), year = from.slice(0, 4) !== S.today.slice(0, 4) ? { year: "numeric" } : {};
+  return `${L.formatDate(from, { month: "short", day: "numeric", ...year })} \u2013 ${L.formatDate(S.lookEnd, { month: "short", day: "numeric", ...(S.lookEnd.slice(0, 4) !== S.today.slice(0, 4) ? year : {}) })}`;
+}
+
+function graphMonth(g, from, to) {
+  const n = to - from, at = (i, height) => `M${i + 0.12} ${40 - height}h.76v${height}h-.76z`;
+  const shaded = g.crash.slice(from, to).map((c, i) => (c ? `M${i} 0h1v40h-1z` : "")).join("");
+  const labels = g.dates.slice(from, to).map((iso, i) => {
+    const show = S.span > 28 ? iso.endsWith("-01") : new Date(iso + "T00:00:00Z").getUTCDay() === 1;
+    if (!show) return null;
+    const near = g.dates.length - (from + i) < S.span / 6;
+    const el = h("span", { class: near ? "near" : "" }, S.span > 28 ? L.formatDate(iso, { month: "short", ...(iso.slice(5, 7) === "01" ? { year: "numeric" } : {}) }) : L.formatDate(iso));
+    el.style.left = `${(i + (near ? 1 : 0)) / n * 100}%`;
+    return el;
+  });
+  const month = h("div", { class: "month" }, g.list.map(x => {
+    const values = x.values.slice(from, to), unrated = v => x.key === "crash" && v === 0;
+    return h("svg", { viewBox: `0 0 ${n} 40`, preserveAspectRatio: "none" },
+      h("path", { d: shaded, class: "shade" }), h("path", { d: `M0 0H${n}M0 20H${n}M0 40H${n}`, class: "grid" }),
+      // A short stub means she answered with "none", which is different from a gap.
+      h("path", { d: values.map((v, i) => (v === null || unrated(v) ? "" : at(i, Math.max(2, v * 40)))).join(""), class: "bars-fill" }),
+      x.key === "crash" ? h("path", { d: values.map((v, i) => (unrated(v) ? at(i, 40) : "")).join(""), class: "bars-fill unrated" }) : null);
+  }), h("div", { class: "when-row" }, labels));
+  month.style.width = `${n / g.dates.length * 100}%`;
+  return month;
+}
+
+let timeline = null;
 function graphCard() {
-  const g = L.graphs(S.data, S.lookEnd, S.span), n = g.dates.length;
-  const box = (i, height) => `M${i + 0.12} ${40 - height}h.76v${height}h-.76z`;
-  const shaded = g.crash.map((c, i) => (c ? `M${i} 0h1v40h-1z` : "")).join("");
-  const at = i => L.formatDate(g.dates[i]), unrated = (x, v) => x.key === "crash" && v === 0;
-  return h("section", { class: "card graphs", "aria-labelledby": "t-graphs" }, cardTitle("look", "t-graphs", "How it's been"),
-    g.list.length ? null : h("p", { class: "hint" }, "Nothing was logged in these dates, so there's nothing to show."),
-    g.list.map(x => h("figure", { key: `graph-${x.key}` },
-      h("figcaption", {}, h("h3", {}, x.title), h("span", {}, x.range)),
-      h("div", { class: "plot" }, h("div", { class: "axis", "aria-hidden": "true" }, h("span", {}, x.top), x.middle ? h("span", {}, x.middle) : null, h("span", {}, x.bottom)),
-        h("svg", { viewBox: `0 0 ${n} 40`, preserveAspectRatio: "none", role: "img", "aria-label": `${x.title}, ${at(0)} to ${at(n - 1)}: ${x.range}. Each day is listed below.` },
-          h("path", { d: shaded, class: "shade" }), h("path", { d: `M0 0H${n}M0 20H${n}M0 40H${n}`, class: "grid" }),
-          // A short stub means she answered with "none" or didn't rate it, which is different from a gap.
-          h("path", { d: x.values.map((v, i) => (v === null || unrated(x, v) ? "" : box(i, Math.max(2, v * 40)))).join(""), class: "bars-fill" }),
-          x.key === "crash" ? h("path", { d: x.values.map((v, i) => (unrated(x, v) ? box(i, 40) : "")).join(""), class: "bars-fill unrated" }) : null)))),
-    g.list.length ? [
-      h("div", { class: "plot dates", "aria-hidden": "true" }, h("div", { class: "axis" }), h("div", {}, h("span", {}, at(0)), h("span", {}, at(Math.floor(n / 2))), h("span", {}, at(n - 1)))),
-      h("p", { class: "hint" }, g.crash.some(Boolean) ? "Shaded days are crash days. " : "", g.list[0].values.includes(0) ? "A pale crash bar means it wasn't rated. " : "", "Gaps are days without an answer. What came before a crash isn't always the cause.",
-        g.logged < 5 ? " The graphs fill in as you log more days." : "")] : null);
+  const start = lookStart(), g = L.graphs(S.data, S.today, L.daysBetween(start, S.today) + 1), n = g.dates.length;
+  timeline = null;
+  const title = cardTitle("look", "t-graphs", "How it's been");
+  if (!g.list.length) return h("section", { class: "card graphs", "aria-labelledby": "t-graphs" }, title, h("p", { class: "hint" }, "Nothing is logged yet. Graphs show up here as you log."));
+  const cuts = g.dates.map((iso, i) => (i === 0 || iso.endsWith("-01") ? i : -1)).filter(i => i >= 0);
+  const track = h("div", { class: "track" }, cuts.map((c, k) => graphMonth(g, c, cuts[k + 1] ?? n)));
+  track.style.width = `${n / S.span * 100}%`;
+  const box = h("div", { class: "scroller", tabindex: 0, role: "group", "aria-label": "Graphs. Scroll sideways for other dates. Each day is also listed below.", key: "graphs", onscroll: followScroll }, h("div", { "aria-hidden": "true" }, track));
+  const ranges = new Map(g.list.map(x => [x.key, h("span", {})]));
+  timeline = { box, start, ranges };
+  return h("section", { class: "card graphs", "aria-labelledby": "t-graphs" }, title,
+    h("div", { class: "timeline" }, g.list.map(x => h("figure", { key: `graph-${x.key}` }, h("figcaption", {}, h("h3", {}, x.title), ranges.get(x.key)),
+      h("div", { class: "axis", "aria-hidden": "true" }, h("span", {}, x.top), x.middle ? h("span", {}, x.middle) : null, h("span", {}, x.bottom)))), h("div", { class: "when-row" }), box),
+    h("p", { class: "hint" }, "Swipe the graphs sideways for earlier dates. ", g.crash.some(Boolean) ? "Shaded days are crash days. " : "", g.list[0].values.includes(0) ? "A pale crash bar means it wasn't rated. " : "", "Gaps are days without an answer. What came before a crash isn't always the cause."));
+}
+
+function placeTimeline() {
+  if (S.view !== "look") return;
+  if (timeline) timeline.box.scrollLeft = (L.daysBetween(timeline.start, S.lookEnd) + 1) * timeline.box.clientWidth / S.span - timeline.box.clientWidth;
+  describeLook();
+}
+
+let listTimer;
+function followScroll() {
+  const { box, start } = timeline || {};
+  if (!box?.clientWidth) return;
+  const end = holdLook(L.addDays(start, Math.round((box.scrollLeft / box.clientWidth + 1) * S.span) - 1));
+  if (end === S.lookEnd) return;
+  S.lookEnd = end;
+  describeLook();
+  clearTimeout(listTimer);
+  // The list waits until the swipe has settled, so it doesn't flicker underneath.
+  listTimer = setTimeout(() => app.querySelector("#day-list")?.replaceChildren(...dayList()), 250);
+}
+
+function describeLook() {
+  const q = s => app.querySelector(s), shown = new Map(L.graphs(S.data, S.lookEnd, S.span).list.map(x => [x.key, x.range]));
+  q("#look-range").textContent = lookRange();
+  q('[data-key="prev"]').disabled = S.lookEnd <= holdLook("0000-01-01"); q('[data-key="next"]').disabled = S.lookEnd >= S.today;
+  timeline?.ranges.forEach((el, key) => { el.textContent = shown.get(key) || (key === "crash" ? "None marked" : "No answers"); });
 }
 
 function lookView() {
-  const dates = L.dateRange(S.lookEnd, S.span).reverse(), long = S.span > 14;
-  const move = n => { S.lookEnd = L.addDays(S.lookEnd, n); if (S.lookEnd > S.today) S.lookEnd = S.today; render(); };
-  // Both bars use the same 24-hour scale, so their lengths can be compared.
-  const UP = { "0-1": 0.5, "2-3": 2.5, "4-5": 4.5, "6-7": 6.5, "8+": 9 };
-  const bar = (cls, share) => { const f = h("i", { class: cls }); f.style.width = `${share * 100}%`; return h("span", { class: "bar" }, f); };
+  S.lookEnd = holdLook(S.lookEnd);
+  const long = S.span > 14, move = n => { S.lookEnd = holdLook(L.addDays(S.lookEnd, n)); render(); };
   const crashes = L.crashes(S.data).reverse();
   return [
     pageHead("Look back",
       h("div", { class: "date small" },
         h("button", { type: "button", class: "round", onclick: () => move(-S.span), "aria-label": "Earlier dates", key: "prev" }, ICONS.back()),
-        h("p", {}, `${L.formatDate(dates.at(-1))} – ${L.formatDate(dates[0])}`),
-        h("button", { type: "button", class: "round", onclick: () => move(S.span), "aria-label": "Later dates", disabled: S.lookEnd >= S.today, key: "next" }, ICONS.next()))),
+        h("p", { id: "look-range" }),
+        h("button", { type: "button", class: "round", onclick: () => move(S.span), "aria-label": "Later dates", key: "next" }, ICONS.next()))),
     chips("span", L.PERIODS.slice(0, 3), v => S.span === v, v => { S.span = v; S.everyDay = false; render(); }, { cls: "three", label: "Dates to show" }),
     graphCard(),
     btn("Create summary for doctor", summarySheet, "btn main wide"),
     L.backupDue(S.data, S.today) && !demo ? h("p", { class: "note-line" }, "It's been a while since a backup. ", btn("Save one", backup, "link inline")) : null,
     long ? btn(S.everyDay ? "Hide each day" : "Show each day", () => { S.everyDay = !S.everyDay; render(); }, "btn wide", { key: "every-day", "aria-expanded": String(S.everyDay) }) : null,
-    long && !S.everyDay ? null : h("ol", { class: "days" }, dates.filter(iso => !long || S.data.days[iso]).map(iso => {
+    h("div", { id: "day-list" }, dayList()),
+    crashes.length ? h("section", { class: "crash-list" }, h("h2", {}, "Crashes"), crashes.map(c => h("button", { type: "button", class: "btn soft wide left", onclick: () => crashSheet(c.start), key: `crash-${c.start}` }, L.crashTitle(c)))) : null,
+  ];
+}
+
+function dayList() {
+  const long = S.span > 14, dates = L.dateRange(S.lookEnd, S.span).reverse();
+  if (long && !S.everyDay) return [];
+  // Both bars use the same 24-hour scale, so their lengths can be compared.
+  const UP = { "0-1": 0.5, "2-3": 2.5, "4-5": 4.5, "6-7": 6.5, "8+": 9 };
+  const bar = (cls, share) => { const f = h("i", { class: cls }); f.style.width = `${share * 100}%`; return h("span", { class: "bar" }, f); };
+  return [h("ol", { class: "days" }, dates.filter(iso => !long || S.data.days[iso]).map(iso => {
       const crash = L.crashOn(S.data, iso), day = S.data.days[iso];
       const d = day && Object.keys(day).some(k => k !== "crash" && k !== "updatedAt") ? day : null;
       const tags = [crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null].filter(Boolean);
@@ -457,9 +521,7 @@ function lookView() {
           d.wake ? h("span", { class: "did-line" }, `After getting up: ${L.wakeText(d.wake)}`) : null,
           d.acts ? h("span", { class: "did-line" }, d.acts.map(a => a.name).join(", ")) : null, tagLine)
           : [h("span", { class: "nothing" }, crash ? "Nothing else logged" : "Nothing logged"), tagLine]));
-    })),
-    crashes.length ? h("section", { class: "crash-list" }, h("h2", {}, "Crashes"), crashes.map(c => h("button", { type: "button", class: "btn soft wide left", onclick: () => crashSheet(c.start), key: `crash-${c.start}` }, L.crashTitle(c)))) : null,
-  ];
+    }))];
 }
 
 // ---------- doctor summary ----------
@@ -722,7 +784,7 @@ function render(top = false) {
       h("main", { class: `view-${S.view}` }, S.view === "crash" ? null : [art(" low"), art(" low two")], content), S.view === "crash" ? "" : dock());
     document.body.classList.toggle("crash-mode", S.view === "crash");
   });
-  paintPhoto(); pinned();
+  paintPhoto(); pinned(); placeTimeline();
   if (top) { scrollTo(0, 0); app.querySelector("h1")?.focus({ preventScroll: true }); }
 }
 
@@ -754,6 +816,7 @@ async function updateNow() {
 // Only while the crash button is pinned does it need a backing.
 const pinned = () => { const row = app.querySelector(".actions"); if (row) row.classList.toggle("stuck", scrollY > 0 && row.getBoundingClientRect().top <= parseFloat(getComputedStyle(row).top) + 1); };
 addEventListener("scroll", pinned, { passive: true });
+addEventListener("resize", placeTimeline);
 
 function checkDay() {
   const now = todayNow();

@@ -54,6 +54,7 @@ export const CRASH_WORST = [
   [1, "Slowed down", "I could still do a little"], [2, "Mostly resting", "Only small things"],
   [3, "Mostly in bed", "Up only when I had to"], [4, "Needed help", "With basics like eating, drinking or getting to the bathroom"],
 ];
+export const CRASH_LASTED = [["hours", "A few hours"], ["half", "About half the day"], ["most", "Most of the day"], ["all", "All day"]];
 export const CRASH_AROUND = [
   ["rest", "Resting or asleep"], ["home", "At home"], ["school", "At school"], ["out", "Out somewhere"], ["people", "With people"], ["active", "Being active"],
   ["study", "Schoolwork or screens"], ["loud", "Loud or bright place"], ["stress", "Stressful day"], ["sick", "Feeling sick"], ["unsure", "Not sure"],
@@ -246,6 +247,7 @@ function crashDetails(raw) {
   if (CRASH_PARTS.some(o => o[0] === raw.part)) out.part = raw.part;
   if (isTime(raw.time)) out.time = raw.time;
   if (CRASH_WORST.some(o => o[0] === raw.worst)) out.worst = raw.worst;
+  if (CRASH_LASTED.some(o => o[0] === raw.lasted)) out.lasted = raw.lasted;
   const around = CRASH_AROUND.map(o => o[0]).filter(k => Array.isArray(raw.around) && raw.around.includes(k));
   if (around.length) out.around = around;
   const note = cleanText(raw.note, 1000);
@@ -272,6 +274,7 @@ export function crashFacts(c) {
   return [
     c.time ? ["Started", `around ${clockText(c.time)}`] : c.part && ["Started", c.part === "unsure" ? "time not known" : labelOf(CRASH_PARTS, c.part).toLowerCase()],
     worst && ["At its worst", `${worst[1]} (${worst[2].charAt(0).toLowerCase() === "i" ? worst[2] : worst[2].charAt(0).toLowerCase() + worst[2].slice(1)})`],
+    c.lasted && ["Lasted", labelOf(CRASH_LASTED, c.lasted).toLowerCase()],
     c.around && ["Going on when it started", c.around.map(k => labelOf(CRASH_AROUND, k)).join(", ")],
     c.note && ["Her note", c.note],
   ].filter(Boolean);
@@ -507,7 +510,7 @@ export function sampleData(today) {
     const acts = list?.map(([n, mins, drain]) => ({ ...STARTER_ACTIVITIES[n - 1], mins, drain }));
     data.days[addDays(today, i - 13)] = cleanDay({ energy, upright, acts, sleep, wake: sleep && ["worn", "tired", "tired", "ok"][energy - 1], headache, painMed, tooMuch, updatedAt: 1 });
   });
-  [{ part: "waking", worst: 3, around: ["home", "loud"] }, { worst: 4 }, { worst: 2 }].forEach((crash, i) => {
+  [{ part: "waking", worst: 3, lasted: "most", around: ["home", "loud"] }, { worst: 4, lasted: "all" }, { worst: 2, lasted: "half" }].forEach((crash, i) => {
     const iso = addDays(today, i - 8);
     data.days[iso] = cleanDay({ ...data.days[iso], crash });
   });
