@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "16"; // Same number as VERSION in sw.js.
+const APP_VERSION = "17"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
@@ -439,7 +439,7 @@ function lookView() {
         h("button", { type: "button", class: "round", onclick: () => move(S.span), "aria-label": "Later dates", disabled: S.lookEnd >= S.today, key: "next" }, ICONS.next()))),
     chips("span", L.PERIODS.slice(0, 3), v => S.span === v, v => { S.span = v; S.everyDay = false; render(); }, { cls: "three", label: "Dates to show" }),
     graphCard(),
-    btn("Doctor summary", summarySheet, "btn main wide"),
+    btn("Create summary for doctor", summarySheet, "btn main wide"),
     L.backupDue(S.data, S.today) && !demo ? h("p", { class: "note-line" }, "It's been a while since a backup. ", btn("Save one", backup, "link inline")) : null,
     long ? btn(S.everyDay ? "Hide each day" : "Show each day", () => { S.everyDay = !S.everyDay; render(); }, "btn wide", { key: "every-day", "aria-expanded": String(S.everyDay) }) : null,
     long && !S.everyDay ? null : h("ol", { class: "days" }, dates.filter(iso => !long || S.data.days[iso]).map(iso => {
@@ -467,7 +467,7 @@ function summarySheet() {
   const include = { period: false, notes: false, parentNotes: false };
   let period = 14, start = L.addDays(S.today, -13), end = S.today;
   const setPeriod = v => { period = v; if (v !== "custom") { end = S.today; start = L.addDays(end, 1 - v); } refreshSheets(); };
-  sheet("Doctor summary", () => {
+  sheet("Summary for doctor", () => {
     const error = L.periodError(start, end, S.today);
     const picker = [
       h("section", { class: "q" }, h("h3", { id: "q-period" }, "Dates to cover"), chips("period", L.PERIODS, v => period === v, setPeriod, { cls: "two", labelledby: "q-period" })),
