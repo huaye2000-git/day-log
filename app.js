@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "11"; // Same number as VERSION in sw.js.
+const APP_VERSION = "13"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", crashId: null, lookEnd: todayNow(), more: false, photo: null, saveError: false, justCrashed: false };
@@ -123,10 +123,10 @@ const timeBox = (field, label) => h("label", { class: "field time" }, h("span", 
   h("input", { type: "time", key: field, value: S.data.days[S.day]?.[field] || "", onchange: e => quietSave(field, e.target.value) }));
 
 // ---------- Today ----------
-function art() {
+function art(low = "") {
   const bg = background(), look = bg === "match" ? S.data.settings.look : bg;
-  if (look === "photo" || look === "none") return h("div", { class: "art-gap" });
-  const wrap = h("div", { class: `art${S.data.settings.bgStrength === "clear" ? " clear" : ""}`, "data-art": look, "aria-hidden": "true" });
+  if (look === "photo" || look === "none") return null;
+  const wrap = h("div", { class: `art${low}${S.data.settings.bgStrength === "clear" ? " clear" : ""}`, "data-art": look, "aria-hidden": "true" });
   const s = h("svg", { viewBox: "0 0 390 150", preserveAspectRatio: "xMaxYMin slice" });
   const p = (d, cls) => h("path", { d, class: cls });
   const c = (cx, cy, r, cls) => h("circle", { cx, cy, r, class: cls });
@@ -177,7 +177,6 @@ function todayView() {
         h("div", {}, h("h1", { tabindex: "-1" }, dayName(S.day)), h("p", {}, L.formatDate(S.day, { weekday: "long", month: "long", day: "numeric" }))),
         h("button", { type: "button", class: "round", onclick: () => goto(1), "aria-label": "Day after", disabled: S.day >= S.today, key: "next" }, ICONS.next()))),
     actionRow(),
-    L.crashOn(S.data, S.day) ? h("p", { class: "can-wait" }, "Everything below can wait.") : null,
     energyCard(day),
     h("section", { class: "card", "aria-labelledby": "t-sleep" }, cardTitle("moon", "t-sleep", "Sleep"),
       hoursRow("sleep", "Hours, with naps", L.lastSleep(S.data, S.day)),
@@ -340,16 +339,17 @@ function crashView() {
   const leave = () => { S.view = "today"; S.day = S.today; S.justCrashed = false; render(true); };
   return h("div", { class: "dim" },
     h("div", { class: "top" }, helpBtn()),
-    h("h1", { tabindex: "-1" }, "Rest now."),
-    h("p", { class: "hint" }, `Your crash is saved. It started ${c.start === S.today ? "today" : L.formatDate(c.start, { weekday: "long", month: "short", day: "numeric" })}.`),
-    lines.length ? h("ul", { class: "plan" }, lines.map(l => h("li", {}, l))) : h("p", { class: "hint" }, "No plan written yet. You can add one in Settings on a better day."),
-    h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan."),
+    h("h1", { tabindex: "-1" }, S.justCrashed ? "Crash saved" : "You're in a crash"),
+    h("p", { class: "hint" }, `It started ${c.start === S.today ? "today" : L.formatDate(c.start, { weekday: "long", month: "short", day: "numeric" })}.`),
     h("div", { class: "crash-actions" },
       c.start === S.today || c.confirmed.includes(S.today) ? null : btn("Still in it today", () => commit(L.confirmCrashDay(S.data, L.openCrash(S.data), S.today), { message: "Saved. Nothing else to do." }), "btn soft wide"),
+      btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(c.id), "btn soft wide", { key: "crash-details" }),
       btn("Back to Today", leave, "btn soft wide", { key: "leave" }),
-      btn("It's over", endSheet, "btn soft wide"),
-      btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(c.id), "link", { key: "crash-details" }),
-      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link quiet") : null));
+      btn("This crash has ended", endSheet, "btn soft wide"),
+      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link quiet") : null),
+    h("h2", { class: "rest" }, "Rest now."),
+    lines.length ? h("ul", { class: "plan" }, lines.map(l => h("li", {}, l))) : h("p", { class: "hint" }, "No plan written yet. You can add one in Settings on a better day."),
+    h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan."));
 }
 
 function undoCrash() {
@@ -406,7 +406,7 @@ function crashSheet(id, justOver = false) {
       h("label", { class: "field" }, h("span", {}, "Anything else?"),
         h("textarea", { rows: 2, maxlength: 1000, placeholder: "Only you see this unless you share it", key: "c-note", value: c.note || "", oninput: e => { S.data = L.updateCrash(S.data, id, { note: e.target.value }); persist(); } })),
       btn("See the days before", () => beforeSheet(id), "btn soft wide"),
-      c.end && c.end === S.today ? btn("It isn't over", () => { close(); pressCrash(); }, "link") : null,
+      c.end && c.end === S.today ? btn("It hasn't ended", () => { close(); pressCrash(); }, "link") : null,
       btn("Remove this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash removed", undo: true }); }, "link danger"),
       h("p", { class: "hint" }, "Removing it takes away the crash and these answers. Everything else logged on those days stays."),
     ];
@@ -579,7 +579,7 @@ function backgroundPicker() {
     now === "photo" ? [
       h("label", { class: "field" }, h("span", {}, "Which part shows"), h("input", { type: "range", min: 0, max: 100, step: 5, value: set.bgPosition, key: "bg-position", oninput: e => place(+e.target.value), onchange: e => setting({ bgPosition: +e.target.value }) })),
       h("div", { class: "pair" }, file("Another photo", "btn soft"), btn("Remove photo", removePhoto, "btn soft"))] : null,
-    h("p", { class: "hint" }, "Everything takes on your look's colors, your photo too. A photo stays on this phone and isn't part of a backup."),
+    h("p", { class: "hint" }, "Everything takes on your look's colors, your photo too. A photo is cropped to fill the screen. It stays on this phone and isn't part of a backup."),
   ];
 }
 
@@ -724,7 +724,7 @@ function render(top = false) {
     app.replaceChildren(
       demo ? h("p", { class: "banner" }, "Sample entries. Nothing here is saved. ", h("a", { href: location.pathname }, "Leave")) : "",
       S.saveError ? h("p", { class: "banner bad", role: "alert" }, "Not saved. This phone's storage isn't working. ", btn("Try again", persist, "link inline")) : "",
-      h("main", { class: `view-${S.view}` }, content), S.view === "crash" ? "" : dock());
+      h("main", { class: `view-${S.view}` }, S.view === "crash" ? null : [art(" low"), art(" low two")], content), S.view === "crash" ? "" : dock());
     document.body.classList.toggle("crash-mode", S.view === "crash");
   });
   paintPhoto(); pinned();

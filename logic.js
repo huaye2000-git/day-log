@@ -315,7 +315,7 @@ export const removeCrash = (data, id) => ({ ...data, crashes: data.crashes.filte
 export const daysAround = (data, start, before = 3) => datesFrom(addDays(start, -before), start).map(date => ({ date, day: data.days[date] || null }));
 
 export function crashTitle(c) {
-  if (!c.end) return `From ${formatDate(c.start)}, not marked as over (${plural(c.confirmed.length, "day")} confirmed)`;
+  if (!c.end) return `From ${formatDate(c.start)}, not marked as ended (${plural(c.confirmed.length, "day")} confirmed)`;
   return c.start === c.end ? `${formatDate(c.start)} (1 day)` : `${formatDate(c.start)} to ${formatDate(c.end)} (${crashDates(c).length} days)`;
 }
 

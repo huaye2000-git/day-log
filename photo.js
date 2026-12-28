@@ -1,5 +1,5 @@
 // Her own background photo, repainted in the colors of the look she picked. Everything happens on the phone.
-const LONG_SIDE = 1100;
+const LONG_SIDE = 1600;
 
 async function decode(blob) {
   const url = URL.createObjectURL(blob), img = new Image();
