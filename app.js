@@ -10,10 +10,10 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "20"; // Same number as VERSION in sw.js.
+const APP_VERSION = "21"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
+const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, actsOpen: false, more: false, photo: null, saveError: false };
 const app = document.getElementById("app");
 const live = document.getElementById("live");
 const toastBox = document.getElementById("toast");
@@ -121,9 +121,9 @@ const menu = (key, options, value, onPick, { empty, ...rest }) => h("span", { cl
     empty ? h("option", { value: "", selected: value === undefined }, empty) : null, options.map(([v, text]) => h("option", { value: v, selected: v === value }, text))), ICONS.down());
 
 // Several answers: a closed row that shows what's chosen, and opens into a list with boxes to tick.
-function tickList(key, options, chosen, { open, onOpen, onPick, text, labelledby }, ...more) {
+function tickList(key, options, chosen, { open, onOpen, onPick, text, empty = "Choose or type your own", labelledby }, ...more) {
   return h("div", { class: "ticks" },
-    h("button", { type: "button", class: "ticks-btn", "aria-expanded": String(open), "aria-labelledby": `${labelledby} ${key}-now`, onclick: onOpen, key: `${key}-open` }, h("span", { id: `${key}-now`, class: text ? "" : "blank" }, text || "Choose or type your own"), ICONS.down()),
+    h("button", { type: "button", class: "ticks-btn", "aria-expanded": String(open), "aria-labelledby": `${labelledby} ${key}-now`, onclick: onOpen, key: `${key}-open` }, h("span", { id: `${key}-now`, class: text ? "" : "blank" }, text || empty), ICONS.down()),
     open ? h("div", { class: "ticks-list", role: "group", "aria-labelledby": labelledby }, more,
       options.map(([v, name]) => h("label", { class: "check" }, h("input", { type: "checkbox", checked: chosen.includes(v), key: `${key}:${v}`, onchange: () => onPick(v) }), h("span", {}, name))),
       btn("Done", onOpen, "btn soft wide", { key: `${key}-close` })) : null);
@@ -181,7 +181,7 @@ function energyCard(day) {
 function todayView() {
   const day = S.data.days[S.day] || {};
   const set = L.detailOn(S.data, S.day);
-  const goto = n => { S.day = L.addDays(S.day, n); S.more = false; render(); };
+  const goto = n => { S.day = L.addDays(S.day, n); S.more = S.actsOpen = false; render(); };
   return [
     h("header", { class: "head" }, art(),
       h("div", { class: "date" },
@@ -209,14 +209,24 @@ function todayView() {
 // ---------- activities ----------
 const QUICK_MINS = [[10, "10 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"], [240, "4 h"]];
 
+// A short list is quickest as buttons. A longer one would fill the screen, so it opens on request.
+const BUTTONS_UP_TO = 6;
+
 function activityQuestion(day) {
   const acts = day.acts || [], list = S.data.activities;
   const tap = id => {
     const had = acts.find(a => a.id === id);
     commit(L.toggleAct(S.data, S.day, list.find(a => a.id === id)), had && (had.mins || had.drain) ? { message: `${had.name} removed`, undo: true } : {});
   };
-  const group = chips("act", list.map(a => [a.id, a.name]), id => acts.some(a => a.id === id), tap, { labelledby: "q-acts" });
-  group.append(h("button", { type: "button", class: "chip add", onclick: () => addActivitySheet(true), key: "act-add" }, "+ Add my own"));
+  const names = list.map(a => [a.id, a.name]), done = acts.map(a => a.id);
+  const add = cls => h("button", { type: "button", class: cls, onclick: () => addActivitySheet(true), key: "act-add" }, "+ Add my own");
+  let group;
+  if (list.length > BUTTONS_UP_TO) {
+    group = tickList("act", names, done, { open: S.actsOpen, onOpen: () => { S.actsOpen = !S.actsOpen; render(); }, onPick: tap, text: done.length ? `${done.length} chosen` : "", empty: "Choose what you did", labelledby: "q-acts" }, add("btn soft wide"));
+  } else {
+    group = chips("act", names, id => done.includes(id), tap, { labelledby: "q-acts" });
+    group.append(add("chip add"));
+  }
   return h("section", { class: "card", "aria-labelledby": "q-acts" },
     h("div", { class: "row" }, cardTitle("did", "q-acts", "What I did"), btn("Edit list", activityListSheet, "link inline")), group,
     acts.length ? h("div", { class: "acts" }, acts.map(activityRow)) : null,
@@ -531,7 +541,7 @@ function dayList() {
       const tags = [crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null].filter(Boolean);
       const tagLine = tags.length ? h("span", { class: "tags" }, tags) : null;
       const label = [L.formatDate(iso, { weekday: "long", month: "long", day: "numeric" }), crash && "crash day", d ? [d.energy && `energy ${L.choiceText("energy", d.energy)}`, d.acts && d.acts.map(L.actText).join(", "), d.upright && `upright ${L.choiceText("upright", d.upright)} hours`, d.sleep !== undefined && `slept ${d.sleep} hours`, d.wake && `after getting up ${L.choiceText("wake", d.wake)}`, d.headache && `headache ${L.choiceText("headache", d.headache)}`].filter(Boolean).join(", ") : "nothing logged"].filter(Boolean).join(", ");
-      return h("li", {}, h("button", { type: "button", class: `day${crash ? " crash" : ""}${d ? "" : " empty"}`, "aria-label": label, key: iso, onclick: () => { S.day = iso; S.view = "today"; S.more = false; render(true); } },
+      return h("li", {}, h("button", { type: "button", class: `day${crash ? " crash" : ""}${d ? "" : " empty"}`, "aria-label": label, key: iso, onclick: () => { S.day = iso; S.view = "today"; S.more = S.actsOpen = false; render(true); } },
         h("span", { class: "when" }, h("b", {}, L.formatDate(iso, { weekday: "short" })), L.formatDate(iso, { day: "numeric" })),
         d ? h("span", { class: "feel" }, d.energy ? battery(d.energy) : null, d.energy ? L.choiceText("energy", d.energy) : "–") : null,
         d ? h("span", { class: "bars" },
@@ -772,7 +782,7 @@ function keepFocus(root, draw) {
 }
 
 function dock() {
-  const tab = (view, label, ic) => h("button", { type: "button", class: "tab", "aria-current": S.view === view ? "page" : undefined, key: `tab-${view}`, onclick: () => { S.view = view; if (view === "today") S.day = S.today; else S.lookEnd = S.today; render(true); } }, ic(), h("span", {}, label));
+  const tab = (view, label, ic) => h("button", { type: "button", class: "tab", "aria-current": S.view === view ? "page" : undefined, key: `tab-${view}`, onclick: () => { S.view = view; S.actsOpen = false; if (view === "today") S.day = S.today; else S.lookEnd = S.today; render(true); } }, ic(), h("span", {}, label));
   return h("nav", { class: "dock", "aria-label": "Main" }, tab("today", "Today", ICONS.today), tab("look", "Look back", ICONS.look), tab("settings", "Settings", ICONS.gear));
 }
 

@@ -1,6 +1,6 @@
 // Offline copy. Change VERSION whenever any file changes. A new version is downloaded completely, then waits
 // until the app has been closed or she taps Update now, so files are never swapped while she is using it.
-const VERSION = "20";
+const VERSION = "21";
 const CACHE = `day-log-${VERSION}`;
 const FILES = ["./", "app.js", "logic.js", "store.js", "report.js", "photo.js", "help.js", "styles.css", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
