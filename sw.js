@@ -1,8 +1,8 @@
 // Offline copy. Change VERSION whenever any file changes. A new version is downloaded completely, then waits
 // until the app has been closed or she taps Update now, so files are never swapped while she is using it.
-const VERSION = "10";
+const VERSION = "11";
 const CACHE = `day-log-${VERSION}`;
-const FILES = ["./", "app.js", "logic.js", "store.js", "report.js", "help.js", "styles.css", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
+const FILES = ["./", "app.js", "logic.js", "store.js", "report.js", "photo.js", "help.js", "styles.css", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png"];
 
 self.addEventListener("install", e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES.map(f => new Request(f, { cache: "reload" }))))));
 self.addEventListener("message", e => { if (e.data === "update") self.skipWaiting(); });

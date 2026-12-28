@@ -1,7 +1,7 @@
 // Data rules and calculations. No screen code, so a native app can reuse the same format.
 
 export const FORMAT = "day-log";
-export const VERSION = 2;
+export const VERSION = 3;
 export const DETAIL_DAYS = 14;
 
 const YES_NO = [[false, "No"], [true, "Yes"]];
@@ -14,9 +14,11 @@ export const CHOICES = {
   upright: [["0-1", "0–1"], ["2-3", "2–3"], ["4-5", "4–5"], ["6-7", "6–7"], ["8+", "8+"]],
   headache: [["no", "No"], ["waking", "On waking"], ["later", "Later"]],
   painMed: YES_NO,
+  wake: [["worn", "Worn out"], ["tired", "Still tired"], ["ok", "OK"], ["rested", "Rested"]],
   sick: [[true, "Sick today"]],
   period: [[true, "Period today"]],
   school: [["none", "No school"], ["full", "Full day"], ["part", "Part day"], ["missed", "Missed"]],
+  // No longer asked ("wake" replaced it), but older answers still show in the doctor summary.
   refreshed: [["no", "No"], ["bit", "A bit"], ["yes", "Yes"]],
   dozed: YES_NO,
   drained: AMOUNT,
@@ -34,13 +36,28 @@ const MAX_MINS = 16 * 60, MAX_ACTIVITIES = 40;
 export const HELPED = [["no", "No"], ["bit", "A bit"], ["yes", "Yes"]];
 export const SETS = { sleep: "Sleep", headache: "Headache", symptoms: "Symptoms" };
 export const LOOKS = { pink: "Pink blossom", night: "Quiet sky", journal: "Warm journal", dusk: "Soft dusk" };
+// Drawings can be used with any look; they take on that look's colors, and so does her own photo.
+export const BACKGROUNDS = { match: "Match my look", pink: "Blossoms", night: "Night sky", journal: "Leaves", dusk: "Hills", none: "Plain", photo: "My photo" };
+export const BG_STRENGTHS = { soft: "Soft", clear: "Clearer" };
 export const SHADES = { light: "Light", dark: "Dark", auto: "Same as phone" };
-export const TEXT_SIZES = { small: "Small", medium: "Medium", large: "Large", xl: "Extra large" };
+export const TEXT_SIZES = { xs: "Extra small", small: "Small", medium: "Medium", large: "Large" };
 
 const HOURS = ["sleep", "naps", "rest"];
 const TIMES = ["inBed", "asleep", "awake", "gotUp"];
 const TEXTS = { note: 1000, parentNote: 1000 };
 const HEADACHE_ONLY = ["painMed", "meds", "headSeverity", "headNight", "headPosition"];
+
+// ---------- what she can say about a crash, all optional ----------
+export const CRASH_PARTS = [["waking", "On waking"], ["morning", "Morning"], ["afternoon", "Afternoon"], ["evening", "Evening"], ["night", "Night"], ["unsure", "Not sure"]];
+// Described by what she could do. "Mild" and "severe" are avoided because doctors use those words for the illness as a whole.
+export const CRASH_WORST = [
+  [1, "Slowed down", "I could still do a little"], [2, "Mostly resting", "Only small things"],
+  [3, "Mostly in bed", "Up only when I had to"], [4, "Needed help", "With basics like eating, drinking or getting to the bathroom"],
+];
+export const CRASH_AROUND = [
+  ["rest", "Resting or asleep"], ["home", "At home"], ["school", "At school"], ["out", "Out somewhere"], ["people", "With people"], ["active", "Being active"],
+  ["study", "Schoolwork or screens"], ["loud", "Loud or bright place"], ["stress", "Stressful day"], ["sick", "Feeling sick"], ["unsure", "Not sure"],
+];
 
 export const STARTER_PLAN = [
   "Cancel what isn't essential. Someone else can send the messages.",
@@ -53,7 +70,7 @@ export function emptyData() {
   return {
     format: FORMAT, version: VERSION, days: {}, crashes: [],
     activities: STARTER_ACTIVITIES, plan: { steps: STARTER_PLAN, signs: "" }, detail: null,
-    settings: { look: "pink", shade: "light", text: "medium", period: false, welcomed: false, lastBackup: null },
+    settings: { look: "pink", shade: "light", text: "medium", bg: "match", bgStrength: "soft", bgPosition: 50, period: false, welcomed: false, lastBackup: null },
   };
 }
 
@@ -83,6 +100,7 @@ export function formatDate(iso, options = { month: "short", day: "numeric" }) {
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 export const labelOf = (list, value) => list.find(o => o[0] === value)?.[1] ?? "";
 export const choiceText = (field, value) => labelOf(CHOICES[field], value);
+export const wakeText = v => (v === "ok" ? "OK" : choiceText("wake", v).toLowerCase());
 
 // ---------- day entries ----------
 const cleanText = (v, max) => (typeof v === "string" && v.trim() ? v.slice(0, max) : undefined);
@@ -194,6 +212,12 @@ export function stepMins(m, up) {
 
 export const actText = a => `${a.name}${a.mins ? ` ${minsText(a.mins)}` : ""}${a.drain ? ` (drain: ${labelOf(DRAIN, a.drain).toLowerCase()})` : ""}`;
 
+// Where the hours control starts: her last logged night is a better guess than a fixed number.
+export function lastSleep(data, iso, fallback = 10) {
+  const day = Object.keys(data.days).filter(d => d < iso && data.days[d].sleep !== undefined).sort().pop();
+  return day ? data.days[day].sleep : fallback;
+}
+
 // ---------- two-week detail ----------
 export const startDetail = (data, set, today) => ({ ...data, detail: { set, start: today, end: addDays(today, DETAIL_DAYS - 1) } });
 export const stopDetail = data => ({ ...data, detail: null });
@@ -248,6 +272,44 @@ export function endCrash(data, crash, end, today) {
   return checked(data, { ...crash, end, confirmed: [] }, today);
 }
 
+function crashDetails(raw) {
+  const out = {};
+  if (CRASH_PARTS.some(o => o[0] === raw.part)) out.part = raw.part;
+  if (isTime(raw.time)) out.time = raw.time;
+  if (CRASH_WORST.some(o => o[0] === raw.worst)) out.worst = raw.worst;
+  const around = CRASH_AROUND.map(o => o[0]).filter(k => Array.isArray(raw.around) && raw.around.includes(k));
+  if (around.length) out.around = around;
+  const note = cleanText(raw.note, 1000);
+  if (note) out.note = note;
+  return out;
+}
+
+// A part of the day and an exact time would only repeat or contradict each other, so the newer answer replaces the older.
+export function updateCrash(data, id, change) {
+  const c = data.crashes.find(x => x.id === id);
+  if (!c) return data;
+  const next = { ...c, ...("time" in change && change.time ? { part: undefined } : {}), ...("part" in change && change.part ? { time: undefined } : {}), ...change };
+  return putCrash(data, { id: c.id, start: c.start, end: c.end, confirmed: c.confirmed, ...crashDetails(next) });
+}
+
+export const hasCrashDetails = c => Object.keys(crashDetails(c)).length > 0;
+export const addPastCrash = (data, iso, id, today) => checked(data, { id, start: iso, end: iso, confirmed: [] }, today);
+
+export function clockText(t) {
+  const [h, m] = t.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "AM" : "PM"}`;
+}
+
+export function crashFacts(c) {
+  const worst = CRASH_WORST.find(o => o[0] === c.worst);
+  return [
+    c.time ? ["Started", `around ${clockText(c.time)}`] : c.part && ["Started", c.part === "unsure" ? "time not known" : labelOf(CRASH_PARTS, c.part).toLowerCase()],
+    worst && ["At its worst", `${worst[1]} (${worst[2].charAt(0).toLowerCase() === "i" ? worst[2] : worst[2].charAt(0).toLowerCase() + worst[2].slice(1)})`],
+    c.around && ["Going on when it started", c.around.map(k => labelOf(CRASH_AROUND, k)).join(", ")],
+    c.note && ["Her note", c.note],
+  ].filter(Boolean);
+}
+
 export const removeCrash = (data, id) => ({ ...data, crashes: data.crashes.filter(c => c.id !== id) });
 
 export const daysAround = (data, start, before = 3) => datesFrom(addDays(start, -before), start).map(date => ({ date, day: data.days[date] || null }));
@@ -275,7 +337,7 @@ function dayRow({ date, day, crash }) {
     formatDate(date, { weekday: "short", month: "short", day: "numeric" }),
     day?.energy ? choiceText("energy", day.energy) : BLANK,
     day?.upright ? `${choiceText("upright", day.upright)} h` : BLANK,
-    day?.sleep !== undefined ? hours(day.sleep) : BLANK,
+    [day?.sleep !== undefined ? hours(day.sleep) : "", day?.wake ? wakeText(day.wake) : ""].filter(Boolean).join(", ") || BLANK,
     day?.headache ? choiceText("headache", day.headache) : BLANK,
     [...(day?.acts || []).map(actText), day?.sick ? "Sick" : "", day?.period ? "Period" : ""].filter(Boolean).join(", ") || BLANK,
     crash ? "Crash" : "",
@@ -340,6 +402,7 @@ export function summaryModel(data, end, count = 14, include = {}) {
     const mean = Math.round(sleep.reduce((a, b) => a + b, 0) / sleep.length * 10) / 10;
     facts.push(["Sleep, with naps", `Average ${hours(mean)}, from ${hours(Math.min(...sleep))} to ${hours(Math.max(...sleep))} (${plural(sleep.length, "answered day")})`]);
   }
+  if (answered("wake").length) facts.push(["How she felt after getting up", spread("wake")]);
   const rest = answered("rest").map(d => d.rest);
   if (rest.length) facts.push(["Rest while awake", `From ${hours(Math.min(...rest))} to ${hours(Math.max(...rest))} (${plural(rest.length, "answered day")})`]);
   const head = answered("headache");
@@ -361,6 +424,7 @@ export function summaryModel(data, end, count = 14, include = {}) {
 
   const crashes = data.crashes.filter(c => crashDates(c).some(d => d >= rows[0].date && d <= end)).map(c => ({
     title: crashTitle(c),
+    lines: crashFacts(c).filter(f => f[0] !== "Her note" || include.notes).map(([k, v]) => `${k}: ${v}`),
     rows: daysAround(data, c.start).map(r => dayRow({ date: r.date, day: shareable(r.day, include), crash: r.date === c.start })),
   }));
   const notes = [];
@@ -378,7 +442,7 @@ export function summaryModel(data, end, count = 14, include = {}) {
     rows: (count > LONG_PERIOD ? rows.filter(r => r.day || r.crash) : rows).map(dayRow),
     rowsNote: count > LONG_PERIOD ? "Only days with something logged are listed." : "",
     details: detailLines(rows), notes,
-    footer: `${BLANK} means not answered. "Upright" means sitting with feet on the floor, standing or walking. Entries are self-reported estimates. The days before a crash are shown for context and are not necessarily the cause.`,
+    footer: `${BLANK} means not answered. "Upright" means sitting with feet on the floor, standing or walking. Entries are self-reported estimates. The days before a crash, and what was going on when it started, are shown for context and are not necessarily the cause.`,
   };
 }
 
@@ -395,7 +459,7 @@ export function readData(raw, today) {
   }
   for (const c of raw.crashes) {
     if (!c || typeof c.id !== "string" || !c.id) continue;
-    const crash = { id: c.id.slice(0, 60), start: c.start, end: c.end || null, confirmed: [] };
+    const crash = { id: c.id.slice(0, 60), start: c.start, end: c.end || null, confirmed: [], ...crashDetails(c) };
     if (crashError(data, crash, latest)) continue;
     if (!crash.end) {
       const extra = (Array.isArray(c.confirmed) ? c.confirmed : []).filter(d => isISO(d) && d >= c.start && d <= latest);
@@ -412,7 +476,10 @@ export function readData(raw, today) {
     look: Object.hasOwn(LOOKS, s.look) ? s.look : "pink",
     // Before there was a choice, only pink followed the phone. Keep what she was used to.
     shade: Object.hasOwn(SHADES, s.shade) ? s.shade : s.welcomed !== true ? "light" : s.look === "pink" ? "auto" : "dark",
-    text: Object.hasOwn(TEXT_SIZES, s.text) ? s.text : "medium",
+    // "Extra large" was dropped in version 11.
+    text: Object.hasOwn(TEXT_SIZES, s.text) ? s.text : s.text === "xl" ? "large" : "medium",
+    bg: Object.hasOwn(BACKGROUNDS, s.bg) ? s.bg : "match", bgStrength: Object.hasOwn(BG_STRENGTHS, s.bgStrength) ? s.bgStrength : "soft",
+    bgPosition: Number.isInteger(s.bgPosition) && s.bgPosition >= 0 && s.bgPosition <= 100 ? s.bgPosition : 50,
     period: s.period === true, welcomed: s.welcomed === true,
     lastBackup: isISO(s.lastBackup) ? s.lastBackup : null,
   };
@@ -451,8 +518,8 @@ export function sampleData(today) {
     if (!r) return;
     const [energy, upright, list, sleep, headache, painMed, tooMuch] = r;
     const acts = list?.map(([n, mins, drain]) => ({ ...STARTER_ACTIVITIES[n - 1], mins, drain }));
-    data.days[addDays(today, i - 13)] = cleanDay({ energy, upright, acts, sleep, headache, painMed, tooMuch, updatedAt: 1 });
+    data.days[addDays(today, i - 13)] = cleanDay({ energy, upright, acts, sleep, wake: sleep && ["worn", "tired", "tired", "ok"][energy - 1], headache, painMed, tooMuch, updatedAt: 1 });
   });
-  data.crashes = [{ id: "sample", start: addDays(today, -8), end: addDays(today, -6), confirmed: [] }];
+  data.crashes = [{ id: "sample", start: addDays(today, -8), end: addDays(today, -6), confirmed: [], part: "waking", worst: 3, around: ["home", "loud"] }];
   return data;
 }

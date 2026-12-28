@@ -92,10 +92,10 @@ function layout(model, total) {
     heading("What she did");
     table(model.activityHead, model.activities, [150, 50, 130, 198]);
   }
-  const widths = [72, 58, 50, 44, 66, 192, 46];
+  const widths = [72, 58, 46, 62, 66, 178, 46];
   if (model.crashes.length) {
     heading("Crashes, with the three days before each one");
-    for (const c of model.crashes) { need(60); text(c.title, { bold: true, gap: 2 }); table(model.head, c.rows, widths); }
+    for (const c of model.crashes) { need(60); text(c.title, { bold: true, gap: 2 }); c.lines.forEach(l => text(l, { size: 9, gap: 1 })); table(model.head, c.rows, widths); }
   }
   heading("Day by day");
   if (model.rowsNote) text(model.rowsNote, { size: 9 });

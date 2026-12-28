@@ -1,5 +1,5 @@
 // Keeps everything in this phone's own browser storage. Nothing is sent anywhere.
-const DB = "day-log", STORE = "kv", KEY = "data";
+const DB = "day-log", STORE = "kv", KEY = "data", PHOTO = "photo";
 
 let db = null;
 function open() {
@@ -39,6 +39,9 @@ export const phoneStore = () => ({
   load: () => run("readonly", s => s.get(KEY)),
   save: data => run("readwrite", s => s.put(data, KEY)),
   clear: () => run("readwrite", s => s.clear()),
+  // Her background photo is kept beside the entries, so saving an entry never has to rewrite it.
+  loadPhoto: () => run("readonly", s => s.get(PHOTO)),
+  savePhoto: photo => run("readwrite", s => (photo ? s.put(photo, PHOTO) : s.delete(PHOTO))),
 });
 
-export const sampleStore = () => ({ load: async () => undefined, save: async () => {}, clear: async () => {} });
+export const sampleStore = () => ({ load: async () => undefined, save: async () => {}, clear: async () => {}, loadPhoto: async () => undefined, savePhoto: async () => {} });

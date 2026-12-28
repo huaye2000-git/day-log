@@ -2,6 +2,7 @@ import * as L from "./logic.js";
 import { phoneStore, sampleStore } from "./store.js";
 import { drawSummary, pagesToPDF, shareFile } from "./report.js";
 import { HELP } from "./help.js";
+import { shrinkPhoto, tintPhoto } from "./photo.js";
 
 const params = new URLSearchParams(location.search);
 const demo = params.has("sample");
@@ -9,10 +10,10 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "10"; // Same number as VERSION in sw.js.
+const APP_VERSION = "11"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", crashId: null, lookEnd: todayNow(), more: false, act: null, saveError: false, justCrashed: false };
+const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", crashId: null, lookEnd: todayNow(), more: false, photo: null, saveError: false, justCrashed: false };
 const app = document.getElementById("app");
 const live = document.getElementById("live");
 const toastBox = document.getElementById("toast");
@@ -23,7 +24,7 @@ function h(tag, props = {}, ...kids) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v === undefined || v === null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "value") el.value = v;
+    else if (k === "value" && tag !== "option") el.value = v;
     else if (k === "key") el.dataset.key = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
@@ -34,9 +35,11 @@ const btn = (label, onclick, cls = "btn", extra = {}) => h("button", { type: "bu
 const icon = (...paths) => h("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", class: "icon" }, paths.map(d => h("path", { d })));
 const ICONS = {
   back: () => icon("M15 5l-7 7 7 7"), next: () => icon("M9 5l7 7-7 7"),
-  gear: () => icon("M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"),
+  gear: () => icon("M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4"), heart: () => icon("M12 20s-7.5-4.7-7.5-10.2A4.1 4.1 0 0 1 12 7.4a4.1 4.1 0 0 1 7.5 2.4C19.5 15.3 12 20 12 20z"),
+  energy: () => icon("M13 3L6 13.5h5L10 21l8-11h-5.4z"), moon: () => icon("M19.5 14.2A8 8 0 1 1 10 4.3a6.4 6.4 0 0 0 9.5 9.9z"), did: () => icon("M4.5 7l2 2 3-3.5M13 7.5h7M4.5 16l2 2 3-3.5M13 16.5h7"),
+  body: () => icon("M12 6.6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM6 10.5h12M12 10.5v5M12 15.5l-3 6M12 15.5l3 6"), more: () => icon("M5 12h.01M12 12h.01M19 12h.01"),
   today: () => icon("M5 6h14v13H5zM5 10h14M9 4v4M15 4v4"), look: () => icon("M5 19v-6M12 19V6M19 19v-9"),
-  crash: () => icon("M4 9c5 0 5 8 10 8h6M16 13l4 4-4 4"), help: () => icon("M12 4v9M12 17.5v.5"),
+  crash: () => icon("M4 9c5 0 5 8 10 8h6M16 13l4 4-4 4"),
 };
 // A battery with one to five bars: readable without color.
 const battery = level => h("svg", { viewBox: "0 0 36 20", class: "mark", "aria-hidden": "true" },
@@ -83,38 +86,33 @@ function pick(field, value) {
   commit(next, lost ? { message: "Headache details removed", undo: true } : {});
 }
 
-function chips(name, options, isOn, onPick, { cls = "", mark, labelledby, label } = {}) {
+function chips(name, options, isOn, onPick, { cls = "", mark, labelledby, label, names } = {}) {
   return h("div", { class: `chips ${cls}`, role: "group", "aria-labelledby": labelledby, "aria-label": label },
     options.map(([value, text]) => h("button", {
-      type: "button", class: "chip", "aria-pressed": String(isOn(value)), key: `${name}:${value}`, onclick: () => onPick(value),
-    }, mark ? mark(value) : null, h("span", {}, text))));
+      type: "button", class: "chip", "aria-pressed": String(isOn(value)), key: `${name}:${value}`, onclick: () => onPick(value), "aria-label": names?.(value, text),
+    }, mark ? mark(value) : null, names ? null : h("span", {}, text))));
 }
 
-function question(field, title, { hint, cls, mark } = {}) {
+function question(field, title, { hint, cls } = {}) {
   const id = `q-${field}`;
   const value = S.data.days[S.day]?.[field];
-  return h("section", { class: "q" }, h("h2", { id }, title), hint ? h("p", { class: "hint" }, hint) : null,
-    chips(field, L.CHOICES[field], v => value === v, v => pick(field, v), { cls, mark, labelledby: id }));
+  return h("section", { class: "q" }, h("h3", { id }, title), hint ? h("p", { class: "hint" }, hint) : null,
+    chips(field, L.CHOICES[field], v => value === v, v => pick(field, v), { cls, labelledby: id }));
 }
 
-function hoursSlider(field, title, start, hint) {
-  const value = S.data.days[S.day]?.[field], blank = value === undefined;
-  const id = `q-${field}`;
-  const show = v => (Number.isInteger(v) ? `${v} hours` : `${Math.floor(v)}½ hours`);
-  const out = h("output", { class: blank ? "blank" : "" }, blank ? "Not set" : show(value));
-  const slider = h("input", {
-    type: "range", min: 0, max: 24, step: 0.5, value: blank ? start : value, "aria-labelledby": id, key: field, class: blank ? "blank" : "",
-    "aria-valuetext": blank ? "Not set" : show(value),
-    oninput: e => { out.textContent = show(+e.target.value); out.className = ""; e.target.classList.remove("blank"); e.target.setAttribute("aria-valuetext", show(+e.target.value)); },
-    onchange: e => commit(L.setField(S.data, S.day, field, +e.target.value)),
-  });
-  const step = by => commit(L.setField(S.data, S.day, field, blank ? start : Math.min(24, Math.max(0, value + by))));
-  return h("section", { class: "q" },
-    h("div", { class: "row" }, h("h2", { id }, title), out, blank ? null : btn("Clear", () => commit(L.setField(S.data, S.day, field, undefined)), "link", { key: `${field}-clear`, "aria-label": `Clear ${title}` })),
-    hint ? h("p", { class: "hint" }, hint) : null,
-    h("div", { class: "slider" },
-      h("button", { type: "button", class: "step", onclick: () => step(-0.5), "aria-label": "Half an hour less", key: `${field}-less` }, "−"), slider,
-      h("button", { type: "button", class: "step", onclick: () => step(0.5), "aria-label": "Half an hour more", key: `${field}-more` }, "+")));
+const hoursText = v => (Number.isInteger(v) ? `${v} h` : `${Math.floor(v)}\u00bd h`);
+
+// The number is a real menu, so the iPhone shows its own wheel: one tap and a flick, or half-hour steps on either side.
+function hoursRow(field, title, start, hint) {
+  const value = S.data.days[S.day]?.[field], blank = value === undefined, id = `q-${field}`;
+  const save = v => commit(L.setField(S.data, S.day, field, v));
+  const step = (by, label, sign, key) => h("button", { type: "button", class: "step", "aria-label": `${title}: ${label}`, key: `${field}-${key}`, onclick: () => save(blank ? start : Math.min(24, Math.max(0, value + by))) }, sign);
+  return h("section", { class: "q" }, h("div", { class: "hours" }, h("h3", { id }, title),
+    h("div", { class: "stepper" }, step(-0.5, "half an hour less", "\u2212", "less"),
+      h("select", { "aria-labelledby": id, class: blank ? "blank" : "", key: field, onchange: e => save(e.target.value === "" ? undefined : +e.target.value) },
+        h("option", { value: "", selected: blank }, "Not set"), Array.from({ length: 49 }, (_, i) => i / 2).map(v => h("option", { value: v, selected: v === value }, hoursText(v)))),
+      step(0.5, "half an hour more", "+", "more"))),
+    hint ? h("p", { class: "hint" }, hint) : null);
 }
 
 // Typing saves on each keystroke without redrawing, so the keyboard and cursor stay put.
@@ -126,8 +124,9 @@ const timeBox = (field, label) => h("label", { class: "field time" }, h("span", 
 
 // ---------- Today ----------
 function art() {
-  const look = S.data.settings.look;
-  const wrap = h("div", { class: "art", "aria-hidden": "true" });
+  const bg = background(), look = bg === "match" ? S.data.settings.look : bg;
+  if (look === "photo" || look === "none") return h("div", { class: "art-gap" });
+  const wrap = h("div", { class: `art${S.data.settings.bgStrength === "clear" ? " clear" : ""}`, "data-art": look, "aria-hidden": "true" });
   const s = h("svg", { viewBox: "0 0 390 150", preserveAspectRatio: "xMaxYMin slice" });
   const p = (d, cls) => h("path", { d, class: cls });
   const c = (cx, cy, r, cls) => h("circle", { cx, cy, r, class: cls });
@@ -135,44 +134,65 @@ function art() {
   if (look === "journal") s.setAttribute("viewBox", "44 0 390 150"), s.append(p("M330 140C326 96 336 58 364 22", "a3"), ...["M334 100c-24-4-34-18-34-32 20 0 33 12 34 32z", "M341 70c-20-6-27-20-25-34 17 3 27 16 25 34z", "M337 112c20-2 33-12 38-28-20-3-35 9-38 28z", "M346 76c16-3 27-12 31-25-16-2-28 7-31 25z"].map(d => p(d, "a1")));
   if (look === "pink") {
     const flower = (x, y, r) => [0, 72, 144, 216, 288].map(a => c(x + r * Math.sin(a * Math.PI / 180), y - r * Math.cos(a * Math.PI / 180), r * .82, "a1")).concat(c(x, y, r * .42, "a2"));
-    s.append(...flower(302, 48, 17), ...flower(272, 20, 8), ...flower(352, 112, 10), ...flower(52, 112, 8), c(236, 44, 3, "a1"), c(116, 100, 3, "a1"), c(330, 86, 2.5, "a1"));
+    s.append(...flower(322, 24, 15), ...flower(276, 14, 7), ...flower(368, 22, 8), ...flower(36, 26, 10), ...flower(78, 12, 5), c(236, 26, 3, "a1"), c(122, 24, 3, "a1"), c(180, 14, 2.5, "a1"));
   }
   if (look === "dusk") s.append(c(312, 88, 32, "a1"), p("M0 124c60-16 120-16 190-3s140 7 200-10v40H0z", "a2"), p("M0 138c80-12 160-7 230 0s110 3 160-5v18H0z", "a3"));
   wrap.append(s);
   return wrap;
 }
 
-const topBar = () => h("div", { class: "top" },
-  h("button", { type: "button", class: "help", onclick: helpSheet, key: "help" }, ICONS.help(), h("span", {}, "When to get help")),
-  h("button", { type: "button", class: "round", onclick: settingsSheet, "aria-label": "Settings", key: "settings" }, ICONS.gear()));
+// Her photo is only used while it's actually on this phone; a restored backup may name one that isn't.
+const background = () => (S.data.settings.bg === "photo" && !S.photo ? "match" : S.data.settings.bg);
+
+const helpBtn = () => h("button", { type: "button", class: "help", onclick: helpSheet, "aria-label": "Get help: when to get help, and who to call", key: "help" }, ICONS.heart(), h("span", {}, "Get help"));
+const cardTitle = (ic, id, title) => h("h2", { id }, h("i", { class: "badge", "aria-hidden": "true" }, ICONS[ic]()), title);
+
+// Always at the top of Today, and it stays there while she scrolls.
+function actionRow() {
+  const open = L.openCrash(S.data), here = L.crashOn(S.data, S.day), now = S.day === S.today;
+  const [label, more, act, on] = open && (now || here === open) ? [`Crash since ${open.start === S.today ? "today" : L.formatDate(open.start, { weekday: "long" })}`, "Open", openCrashView, true]
+    : here ? ["Crash day", "Details", () => crashSheet(here.id), true]
+    : now ? ["I'm in a crash", null, pressCrash, false]
+    : ["Add a crash on this day", null, addPastCrash, false];
+  return h("div", { class: "actions" },
+    h("button", { type: "button", class: `crash-btn${on ? " on" : ""}`, onclick: act, key: "crash" }, ICONS.crash(), h("span", {}, label), more ? h("em", {}, more) : null), helpBtn());
+}
+
+function energyCard(day) {
+  return h("section", { class: "card" },
+    h("div", { class: "row" }, cardTitle("energy", "q-energy", S.day === S.today ? "Energy today" : "Energy"), h("output", { class: day.energy ? "" : "blank" }, day.energy ? L.choiceText("energy", day.energy) : "Not set")),
+    chips("energy", L.CHOICES.energy, v => day.energy === v, v => pick("energy", v), { cls: "energy", mark: battery, labelledby: "q-energy", names: (v, text) => `${text}, ${v} of 5` }),
+    h("div", { class: "ends", "aria-hidden": "true" }, h("span", {}, "Almost none"), h("span", {}, "Lots")),
+    day.energy === 1 ? h("p", { class: "enough", role: "status" }, "Saved. That's enough.") : null);
+}
 
 function todayView() {
   const day = S.data.days[S.day] || {};
   const set = L.detailOn(S.data, S.day);
-  const crash = L.crashOn(S.data, S.day);
-  const goto = n => { S.day = L.addDays(S.day, n); S.more = false; S.act = null; render(); };
-  const items = [
-    h("header", { class: "head" }, art(), topBar(),
+  const goto = n => { S.day = L.addDays(S.day, n); S.more = false; render(); };
+  return [
+    h("header", { class: "head" }, art(),
       h("div", { class: "date" },
         h("button", { type: "button", class: "round", onclick: () => goto(-1), "aria-label": "Day before", key: "prev" }, ICONS.back()),
         h("div", {}, h("h1", { tabindex: "-1" }, dayName(S.day)), h("p", {}, L.formatDate(S.day, { weekday: "long", month: "long", day: "numeric" }))),
         h("button", { type: "button", class: "round", onclick: () => goto(1), "aria-label": "Day after", disabled: S.day >= S.today, key: "next" }, ICONS.next()))),
-    crash ? h("p", { class: "note-line" }, "Marked as a crash day. Everything here can wait. ", btn("Change", () => crashSheet(crash.id), "link inline", { key: "crash-change", "aria-label": "Change or remove this crash" })) : null,
-    question("energy", S.day === S.today ? "How much energy did you have today?" : "How much energy did you have?", { cls: "five big", mark: battery }),
-    day.energy === 1 ? h("p", { class: "enough", role: "status" }, "Saved. That's enough.") : null,
+    actionRow(),
+    L.crashOn(S.data, S.day) ? h("p", { class: "can-wait" }, "Everything below can wait.") : null,
+    energyCard(day),
+    h("section", { class: "card", "aria-labelledby": "t-sleep" }, cardTitle("moon", "t-sleep", "Sleep"),
+      hoursRow("sleep", "Hours, with naps", L.lastSleep(S.data, S.day)),
+      question("wake", "How did you feel after getting up?", { cls: "four" })),
     activityQuestion(day),
-    day.acts || day.tooMuch ? h("div", { class: "follow" }, question("tooMuch", "Did you do more than you had energy for?", { cls: "three" })) : null,
-    hoursSlider("sleep", "Sleep, with naps", 10),
-    question("headache", "Headache?", { cls: "three" }),
-    day.headache && day.headache !== "no" ? h("div", { class: "follow" }, question("painMed", "Pain medicine for it?", { cls: "two" })) : null,
-    question("upright", "About how many hours upright?", { cls: "five", hint: "Sitting with feet on the floor, standing or walking" }),
+    h("section", { class: "card", "aria-labelledby": "t-body" }, cardTitle("body", "t-body", "Body"),
+      question("headache", "Headache?", { cls: "three" }),
+      day.headache && day.headache !== "no" ? h("div", { class: "follow" }, question("painMed", "Pain medicine for it?", { cls: "two" })) : null,
+      question("upright", "About how many hours upright?", { cls: "five short", hint: "Sitting with feet on the floor, standing or walking" })),
     set ? detailCard(set) : null,
-    h("section", { class: "more" },
-      h("button", { type: "button", class: "more-btn", "aria-expanded": String(S.more), onclick: () => { S.more = !S.more; render(); }, key: "more" }, S.more ? "Less" : "More", h("span", {}, moreHint(day))),
+    h("section", { class: "card more" },
+      h("button", { type: "button", class: "more-btn", "aria-expanded": String(S.more), onclick: () => { S.more = !S.more; render(); }, key: "more" }, h("i", { class: "badge", "aria-hidden": "true" }, ICONS.more()), S.more ? "Less" : "More", S.more ? null : h("span", {}, moreHint(day))),
       S.more ? moreBody() : null),
     updateNote(),
   ];
-  return items;
 }
 
 // ---------- activities ----------
@@ -182,30 +202,34 @@ function activityQuestion(day) {
   const acts = day.acts || [], list = S.data.activities;
   const tap = id => {
     const had = acts.find(a => a.id === id);
-    S.act = had ? null : id;
     commit(L.toggleAct(S.data, S.day, list.find(a => a.id === id)), had && (had.mins || had.drain) ? { message: `${had.name} removed`, undo: true } : {});
   };
   const group = chips("act", list.map(a => [a.id, a.name]), id => acts.some(a => a.id === id), tap, { labelledby: "q-acts" });
   group.append(h("button", { type: "button", class: "chip add", onclick: () => addActivitySheet(true), key: "act-add" }, "+ Add my own"));
-  return h("section", { class: "q" },
-    h("div", { class: "row list-head" }, h("h2", { id: "q-acts" }, "What did you do?"), btn("Edit list", activityListSheet, "link inline")),
-    acts.length ? null : h("p", { class: "hint" }, "Tap what you did. Time and drain are optional."), group,
-    acts.length ? h("div", { class: "acts" }, acts.map(a => (S.act === a.id ? activityCard(a, list.some(x => x.id === a.id)) : activityRow(a)))) : null);
+  return h("section", { class: "card", "aria-labelledby": "q-acts" },
+    h("div", { class: "row" }, cardTitle("did", "q-acts", "What I did"), btn("Edit list", activityListSheet, "link inline")), group,
+    acts.length ? h("div", { class: "acts" }, acts.map(activityRow)) : null,
+    acts.length || day.tooMuch ? question("tooMuch", "Did you do more than you had energy for?", { cls: "three" }) : null);
 }
 
-const activityRow = a => h("button", { type: "button", class: "act", "aria-expanded": "false", key: `row-${a.id}`, onclick: () => { S.act = a.id; render(); } },
-  h("b", {}, a.name), h("span", {}, [a.mins && L.minsText(a.mins), a.drain && `drain: ${L.labelOf(L.DRAIN, a.drain).toLowerCase()}`].filter(Boolean).join(" · ") || "Add time and drain"));
+// Time and drain open in a sheet, so choosing an activity never pushes the rest of the page around.
+const activityRow = a => h("button", { type: "button", class: "act", key: `row-${a.id}`, onclick: () => activitySheet(a.id, a.name) },
+  h("b", {}, a.name), h("span", {}, [a.mins && L.minsText(a.mins), a.drain && `drain: ${L.labelOf(L.DRAIN, a.drain).toLowerCase()}`].filter(Boolean).join(" \u00b7 ") || "Add time and drain", ICONS.next()));
 
-function activityCard(a, listed) {
-  const set = change => commit(L.updateAct(S.data, S.day, a.id, change));
-  const step = (up, sign, label) => h("button", { type: "button", class: "step", "aria-label": label, key: `mins-${up}`, onclick: () => set({ mins: L.stepMins(a.mins, up) }) }, sign);
-  return h("div", { class: "card act-card", role: "group", "aria-label": a.name },
-    h("div", { class: "row" }, h("h3", {}, a.name), btn("Done", () => { S.act = null; render(); }, "link", { key: `row-${a.id}`, "aria-expanded": "true", "aria-label": `Done with ${a.name}` })),
-    h("div", { class: "time-row" }, h("h4", { id: "act-time" }, "How long?"), step(false, "−", "Less time"), h("output", { class: a.mins ? "" : "blank" }, a.mins ? L.minsText(a.mins) : "Not set"), step(true, "+", "More time")),
-    chips("mins", QUICK_MINS, v => a.mins === v, v => set({ mins: a.mins === v ? undefined : v }), { cls: "five", labelledby: "act-time" }),
-    h("h4", { id: "act-drain" }, "How much did it drain you?"),
-    chips("drain", L.DRAIN, v => a.drain === v, v => set({ drain: a.drain === v ? undefined : v }), { cls: "four", labelledby: "act-drain" }),
-    listed ? null : btn("Remove from this day", () => { S.act = null; commit(L.toggleAct(S.data, S.day, a), { message: `${a.name} removed`, undo: true }); }, "link"));
+function activitySheet(id, name) {
+  sheet(name, close => {
+    const a = S.data.days[S.day]?.acts?.find(x => x.id === id);
+    if (!a) return [];
+    const set = change => { commit(L.updateAct(S.data, S.day, id, change)); refreshSheets(); };
+    const step = (up, sign, label) => h("button", { type: "button", class: "step", "aria-label": label, key: `mins-${up}`, onclick: () => set({ mins: L.stepMins(a.mins, up) }) }, sign);
+    return [
+      h("section", { class: "q" }, h("div", { class: "time-row" }, h("h3", { id: "act-time" }, "How long?"), step(false, "\u2212", "Less time"), h("output", { class: a.mins ? "" : "blank" }, a.mins ? L.minsText(a.mins) : "Not set"), step(true, "+", "More time")),
+        chips("mins", QUICK_MINS, v => a.mins === v, v => set({ mins: a.mins === v ? undefined : v }), { cls: "five", labelledby: "act-time" })),
+      h("section", { class: "q" }, h("h3", { id: "act-drain" }, "How much did it drain you?"),
+        chips("drain", L.DRAIN, v => a.drain === v, v => set({ drain: a.drain === v ? undefined : v }), { cls: "four", labelledby: "act-drain" })),
+      btn("Remove from this day", () => { close(); commit(L.toggleAct(S.data, S.day, a), { message: `${a.name} removed`, undo: true }); }, "link"),
+    ];
+  }, { closeLabel: "Done" });
 }
 
 // From Today, a new item is also logged for that day. From the list editor, it only joins the list.
@@ -221,7 +245,6 @@ function addActivitySheet(logIt) {
     const { data, activity } = L.addActivity(S.data, name, newId());
     const logged = data.days[day]?.acts?.some(a => a.id === activity.id);
     close();
-    if (logIt) S.act = activity.id;
     commit(logged || !logIt ? data : L.toggleAct(data, day, activity));
     refreshSheets();
   });
@@ -249,7 +272,7 @@ function moreBody() {
   const markers = S.data.settings.period ? ["sick", "period"] : ["sick"];
   return h("div", { class: "more-body" },
     h("div", { class: "chips", role: "group", "aria-label": "Markers" }, markers.map(f => h("button", { type: "button", class: "chip", "aria-pressed": String(day[f] === true), onclick: () => pick(f, true), key: f }, L.CHOICES[f][0][1]))),
-    hoursSlider("rest", "Rest while awake", 2, "Lying back, feet up, little light, noise or screen"),
+    hoursRow("rest", "Rest while awake", 2, "Lying back, feet up, little light, noise or screen"),
     question("school", "School day", { cls: "two" }),
     textBox("note", "My note", "Only you see this unless you share it"),
     btn(day.parentNote ? "Parent's note: added" : "Add a parent's note", parentSheet, "btn soft wide", { key: "parent" }));
@@ -259,7 +282,7 @@ function detailCard(set) {
   const left = L.daysBetween(S.day, S.data.detail.end) + 1;
   const body = {
     sleep: () => [h("div", { class: "times" }, timeBox("inBed", "To bed"), timeBox("asleep", "Fell asleep"), timeBox("awake", "Woke"), timeBox("gotUp", "Got up")),
-      hoursSlider("naps", "Naps, total", 1), question("refreshed", "Woke refreshed?", { cls: "three" }), question("dozed", "Dozed off without meaning to?", { cls: "two" }), question("drained", "Drained, even if not sleepy?", { cls: "three" })],
+      hoursRow("naps", "Naps, total", 1), question("dozed", "Dozed off without meaning to?", { cls: "two" }), question("drained", "Drained, even if not sleepy?", { cls: "three" })],
     headache: () => (["waking", "later"].includes(S.data.days[S.day]?.headache)
       ? [question("headSeverity", "How bad?", { cls: "three" }), question("headNight", "Woke you at night?", { cls: "two" }), question("headPosition", "Standing up or lying down?"), S.data.days[S.day]?.painMed ? medList() : null]
       : [h("p", { class: "hint" }, "Extra questions appear here on headache days.")]),
@@ -274,7 +297,7 @@ function medList() {
   const meds = S.data.days[S.day]?.meds || [];
   const known = [...new Set(Object.values(S.data.days).flatMap(d => (d.meds || []).map(m => m.name)).filter(Boolean))];
   const text = m => L.medText(m);
-  return h("div", { class: "q" }, h("h2", {}, "Medicine taken"),
+  return h("div", { class: "q" }, h("h3", {}, "Medicine taken"),
     meds.map((m, i) => h("button", { type: "button", class: "btn soft wide left", onclick: () => medSheet(i, known), key: `med${i}` }, text(m))),
     btn("Add a medicine", () => medSheet(meds.length, known), "btn soft wide"));
 }
@@ -294,13 +317,20 @@ function medSheet(index, known) {
 }
 
 // ---------- crash ----------
+function openCrashView() { S.view = "crash"; render(true); }
+
 function pressCrash() {
   if (!L.openCrash(S.data)) attempt(() => {
     S.data = L.startCrash(S.data, S.today, newId());
     S.justCrashed = true;
     persist();
   });
-  S.view = "crash"; render(true);
+  openCrashView();
+}
+
+function addPastCrash() {
+  const id = newId();
+  attempt(() => { commit(L.addPastCrash(S.data, S.day, id, S.today), { message: "Crash added", undo: true }); crashSheet(id); });
 }
 
 function crashView() {
@@ -309,17 +339,17 @@ function crashView() {
   const lines = S.data.plan.steps.split("\n").map(s => s.trim()).filter(Boolean);
   const leave = () => { S.view = "today"; S.day = S.today; S.justCrashed = false; render(true); };
   return h("div", { class: "dim" },
-    h("div", { class: "top" }, h("button", { type: "button", class: "help", onclick: helpSheet, key: "help" }, ICONS.help(), h("span", {}, "When to get help"))),
+    h("div", { class: "top" }, helpBtn()),
     h("h1", { tabindex: "-1" }, "Rest now."),
-    h("p", { class: "hint" }, `Crash started ${c.start === S.today ? "today" : L.formatDate(c.start, { weekday: "long", month: "short", day: "numeric" })}. `,
-      btn("Change", () => dateSheet("When did it start?", c.start, iso => { commit(L.moveCrashStart(S.data, L.openCrash(S.data), iso, S.today)); }), "link inline", { key: "change-start", "aria-label": "Change the start date" })),
+    h("p", { class: "hint" }, `Your crash is saved. It started ${c.start === S.today ? "today" : L.formatDate(c.start, { weekday: "long", month: "short", day: "numeric" })}.`),
     lines.length ? h("ul", { class: "plan" }, lines.map(l => h("li", {}, l))) : h("p", { class: "hint" }, "No plan written yet. You can add one in Settings on a better day."),
     h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan."),
     h("div", { class: "crash-actions" },
       c.start === S.today || c.confirmed.includes(S.today) ? null : btn("Still in it today", () => commit(L.confirmCrashDay(S.data, L.openCrash(S.data), S.today), { message: "Saved. Nothing else to do." }), "btn soft wide"),
+      btn("Back to Today", leave, "btn soft wide", { key: "leave" }),
       btn("It's over", endSheet, "btn soft wide"),
-      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link") : null,
-      btn("Close", leave, "link", { key: "leave" })));
+      btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(c.id), "link", { key: "crash-details" }),
+      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link quiet") : null));
 }
 
 function undoCrash() {
@@ -329,41 +359,65 @@ function undoCrash() {
 }
 
 function endSheet() {
-  const finish = (iso, close) => attempt(() => {
-    const c = L.openCrash(S.data);
-    const next = L.endCrash(S.data, c, iso, S.today);
-    close(); S.view = "today"; S.day = S.today; S.justCrashed = false;
-    commit(next); afterSheet(c.id);
-  });
   const c = L.openCrash(S.data), yesterday = L.addDays(S.today, -1);
-  let other = c.start > yesterday ? S.today : yesterday;
-  sheet("Which was the last bad day?", close => [
-    btn("Today", () => finish(S.today, close), "btn wide"),
-    c.start <= yesterday ? btn("Yesterday", () => finish(yesterday, close), "btn wide") : null,
-    c.start < yesterday ? h("div", { class: "pair" }, h("input", { type: "date", "aria-label": "Another day", min: c.start, max: S.today, value: other, onchange: e => { other = e.target.value; } }), btn("Use this day", () => finish(other, close))) : null,
+  const finish = iso => attempt(() => {
+    const next = L.endCrash(S.data, L.openCrash(S.data), iso, S.today);
+    [...sheets].reverse().forEach(s => s.dlg.close());
+    S.view = "today"; S.day = S.today; S.justCrashed = false;
+    commit(next); crashSheet(c.id, true);
+  });
+  if (c.start === S.today) return finish(S.today);
+  let other = yesterday;
+  sheet("Which was the last crash day?", () => [
+    btn("Today", () => finish(S.today), "btn wide"), btn("Yesterday", () => finish(yesterday), "btn wide"),
+    c.start < yesterday ? h("div", { class: "pair" }, h("input", { type: "date", "aria-label": "Another day", min: c.start, max: S.today, value: other, onchange: e => { other = e.target.value; } }), btn("Use this day", () => finish(other))) : null,
   ]);
 }
 
-function afterSheet(id) {
-  sheet("Glad that one's over", close => [
-    h("p", {}, "Take it slowly. When you feel up to it, you can look at the days before it. There's no rush, and you can always find it in Look back."),
-    btn("Look now", () => { close(); beforeSheet(id); }, "btn wide"), btn("Not now", close, "btn soft wide"),
-  ]);
-}
-
-function dateSheet(title, value, use) {
-  let v = value;
-  sheet(title, close => [
-    h("input", { type: "date", max: S.today, value: v, "aria-label": title, onchange: e => { v = e.target.value; }, key: "date" }),
-    btn("Save", () => attempt(() => { use(v); close(); }), "btn main wide"),
-  ]);
+// Everything she can say about a crash, whenever she feels like it. Each answer saves by itself.
+function crashSheet(id, justOver = false) {
+  sheet(justOver ? "Glad that one's over" : "About this crash", close => {
+    const c = S.data.crashes.find(x => x.id === id);
+    if (!c) return [];
+    const save = change => { commit(L.updateCrash(S.data, id, change)); refreshSheets(); };
+    const move = (start, end) => { attempt(() => {
+      // Read it again: a note being typed is saved without redrawing this sheet.
+      const latest = S.data.crashes.find(x => x.id === id);
+      commit(latest.end ? L.endCrash(S.data, { ...latest, start }, end, S.today) : L.moveCrashStart(S.data, latest, start, S.today), { message: "Dates saved", undo: true });
+    }); refreshSheets(); };
+    const around = c.around || [];
+    return [
+      h("p", { class: "hint" }, justOver ? "Take it slowly. All of this is optional. You can skip it now and find it later in Look back." : "All of this is optional, and it saves as you go."),
+      h("section", { class: "q" }, h("h3", { id: "c-start" }, "When did it start?"),
+        h("div", { class: "times" },
+          h("label", { class: "field" }, h("span", {}, "First day"), h("input", { type: "date", max: S.today, value: c.start, onchange: e => move(e.target.value, c.end), key: "cs" })),
+          c.end ? h("label", { class: "field" }, h("span", {}, "Last day"), h("input", { type: "date", max: S.today, value: c.end, onchange: e => move(c.start, e.target.value), key: "ce" })) : null),
+        chips("part", L.CRASH_PARTS, v => c.part === v, v => save({ part: c.part === v ? undefined : v }), { cls: "three", labelledby: "c-start" }),
+        h("div", { class: "exact" }, h("label", { class: "field time" }, h("span", {}, "Or an exact time"), h("input", { type: "time", value: c.time || "", onchange: e => save({ time: e.target.value || undefined }), key: "c-time" })),
+          !c.end && c.start === S.today && !c.time && !c.part ? btn("Just now", () => save({ time: new Date().toTimeString().slice(0, 5) }), "btn soft") : null)),
+      h("section", { class: "q" }, h("h3", { id: "c-worst" }, c.end ? "How bad was it at its worst?" : "How bad has it been at its worst?"),
+        h("div", { class: "levels", role: "group", "aria-labelledby": "c-worst" }, L.CRASH_WORST.map(([v, title, text]) =>
+          h("button", { type: "button", class: "level", "aria-pressed": String(c.worst === v), key: `worst:${v}`, onclick: () => save({ worst: c.worst === v ? undefined : v }) },
+            h("i", { class: "dots", "aria-hidden": "true" }, [1, 2, 3, 4].map(n => h("b", { class: n <= v ? "full" : "" }))), h("span", {}, h("b", {}, title), h("small", {}, text))))),
+        c.worst === 4 ? h("p", { class: "note-line" }, "If you can't manage eating, drinking or the bathroom, tell a parent now. ", btn("When to get help", helpSheet, "link inline", { key: "worst-help" })) : null),
+      h("section", { class: "q" }, h("h3", { id: "c-around" }, "What was going on when it started?"),
+        h("p", { class: "hint" }, "Just what was happening then. Crashes often start a day or two after doing too much, so this may not be the cause, and it isn't anyone's fault."),
+        chips("around", L.CRASH_AROUND, v => around.includes(v), v => save({ around: around.includes(v) ? around.filter(x => x !== v) : [...around, v] }), { labelledby: "c-around" })),
+      h("label", { class: "field" }, h("span", {}, "Anything else?"),
+        h("textarea", { rows: 2, maxlength: 1000, placeholder: "Only you see this unless you share it", key: "c-note", value: c.note || "", oninput: e => { S.data = L.updateCrash(S.data, id, { note: e.target.value }); persist(); } })),
+      btn("See the days before", () => beforeSheet(id), "btn soft wide"),
+      c.end && c.end === S.today ? btn("It isn't over", () => { close(); pressCrash(); }, "link") : null,
+      btn("Remove this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash removed", undo: true }); }, "link danger"),
+      h("p", { class: "hint" }, "Removing it takes away the crash and these answers. Everything else logged on those days stays."),
+    ];
+  }, { closeLabel: justOver ? "Not now" : "Done", onclose: () => render() });
 }
 
 function dayFacts(day) {
   if (!day) return h("p", { class: "hint" }, "Nothing logged");
   const rows = [
     day.energy && ["Energy", L.choiceText("energy", day.energy)], day.acts && ["Did", h("ul", { class: "did" }, day.acts.map(a => h("li", {}, L.actText(a))))], day.tooMuch && ["More than she had energy for", L.choiceText("tooMuch", day.tooMuch)], day.upright && ["Upright", `${L.choiceText("upright", day.upright)} hours`],
-    day.sleep !== undefined && ["Sleep", `${day.sleep} hours`], day.headache && ["Headache", L.choiceText("headache", day.headache)], day.sick && ["Marked", "Sick"], day.note && ["Note", day.note],
+    day.sleep !== undefined && ["Sleep", `${day.sleep} hours`], day.wake && ["After getting up", L.choiceText("wake", day.wake)], day.headache && ["Headache", L.choiceText("headache", day.headache)], day.sick && ["Marked", "Sick"], day.note && ["Note", day.note],
   ].filter(Boolean);
   return rows.length ? h("dl", {}, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : h("p", { class: "hint" }, "Nothing logged");
 }
@@ -377,36 +431,18 @@ function beforeSheet(id) {
   ]);
 }
 
-function crashSheet(id) {
-  sheet("Crash", close => {
-    const c = S.data.crashes.find(x => x.id === id);
-    if (!c) return [];
-    let start = c.start, end = c.end;
-    return [
-      h("p", {}, L.crashTitle(c)),
-      btn("See the days before", () => beforeSheet(id), "btn wide"),
-      h("div", { class: "times" },
-        h("label", { class: "field" }, h("span", {}, "First day"), h("input", { type: "date", max: S.today, value: start, onchange: e => { start = e.target.value; }, key: "cs" })),
-        c.end ? h("label", { class: "field" }, h("span", {}, "Last day"), h("input", { type: "date", max: S.today, value: end, onchange: e => { end = e.target.value; }, key: "ce" })) : null),
-      btn("Save dates", () => attempt(() => {
-        const next = c.end ? L.endCrash(S.data, { ...c, start }, end, S.today) : L.moveCrashStart(S.data, c, start, S.today);
-        close(); commit(next, { message: "Dates saved", undo: true });
-      }), "btn soft wide"),
-      btn("Remove this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash removed", undo: true }); }, "link danger"),
-      h("p", { class: "hint" }, "Removing it only takes away the crash mark. Everything logged on those days stays."),
-    ];
-  });
-}
-
 // ---------- Look back ----------
+const pageHead = (title, ...rest) => h("header", { class: "head" }, art(), h("div", { class: "title-row" }, h("h1", { tabindex: "-1" }, title), helpBtn()), rest);
+
 function lookView() {
   const dates = L.dateRange(S.lookEnd, 14).reverse();
   const move = n => { S.lookEnd = L.addDays(S.lookEnd, n); if (S.lookEnd > S.today) S.lookEnd = S.today; render(); };
-  const upIndex = v => L.CHOICES.upright.findIndex(o => o[0] === v) + 1;
+  // Both bars use the same 24-hour scale, so their lengths can be compared.
+  const UP = { "0-1": 0.5, "2-3": 2.5, "4-5": 4.5, "6-7": 6.5, "8+": 9 };
   const bar = (cls, share) => { const f = h("i", { class: cls }); f.style.width = `${share * 100}%`; return h("span", { class: "bar" }, f); };
   const crashes = [...S.data.crashes].reverse();
   return [
-    h("header", { class: "head plain" }, topBar(), h("h1", { tabindex: "-1" }, "Look back"),
+    pageHead("Look back",
       h("div", { class: "date small" },
         h("button", { type: "button", class: "round", onclick: () => move(-14), "aria-label": "Two weeks before", key: "prev" }, ICONS.back()),
         h("p", {}, `${L.formatDate(dates.at(-1))} – ${L.formatDate(dates[0])}`),
@@ -415,15 +451,16 @@ function lookView() {
     L.backupDue(S.data, S.today) && !demo ? h("p", { class: "note-line" }, "It's been a while since a backup. ", btn("Save one", backup, "link inline")) : null,
     h("ol", { class: "days" }, dates.map(iso => {
       const d = S.data.days[iso], crash = L.crashOn(S.data, iso);
-      const label = [L.formatDate(iso, { weekday: "long", month: "long", day: "numeric" }), crash && "crash day", d ? [d.energy && `energy ${L.choiceText("energy", d.energy)}`, d.acts && d.acts.map(L.actText).join(", "), d.upright && `upright ${L.choiceText("upright", d.upright)} hours`, d.sleep !== undefined && `slept ${d.sleep} hours`, d.headache && `headache ${L.choiceText("headache", d.headache)}`].filter(Boolean).join(", ") : "nothing logged"].filter(Boolean).join(", ");
-      return h("li", {}, h("button", { type: "button", class: `day${crash ? " crash" : ""}${d ? "" : " empty"}`, "aria-label": label, key: iso, onclick: () => { S.day = iso; S.view = "today"; S.more = false; S.act = null; render(true); } },
+      const label = [L.formatDate(iso, { weekday: "long", month: "long", day: "numeric" }), crash && "crash day", d ? [d.energy && `energy ${L.choiceText("energy", d.energy)}`, d.acts && d.acts.map(L.actText).join(", "), d.upright && `upright ${L.choiceText("upright", d.upright)} hours`, d.sleep !== undefined && `slept ${d.sleep} hours`, d.wake && `after getting up ${L.choiceText("wake", d.wake)}`, d.headache && `headache ${L.choiceText("headache", d.headache)}`].filter(Boolean).join(", ") : "nothing logged"].filter(Boolean).join(", ");
+      return h("li", {}, h("button", { type: "button", class: `day${crash ? " crash" : ""}${d ? "" : " empty"}`, "aria-label": label, key: iso, onclick: () => { S.day = iso; S.view = "today"; S.more = false; render(true); } },
         h("span", { class: "when" }, h("b", {}, L.formatDate(iso, { weekday: "short" })), L.formatDate(iso, { day: "numeric" })),
         d ? h("span", { class: "feel" }, d.energy ? battery(d.energy) : null, d.energy ? L.choiceText("energy", d.energy) : "–") : null,
         d ? h("span", { class: "bars" },
-          h("span", { class: "line" }, d.upright ? bar("up", upIndex(d.upright) / 5) : h("span", { class: "bar none" }), h("em", {}, d.upright ? `${L.choiceText("upright", d.upright)} h up` : "–")),
-          h("span", { class: "line" }, d.sleep !== undefined ? bar("zz", d.sleep / 24) : h("span", { class: "bar none" }), h("em", {}, d.sleep !== undefined ? `${d.sleep} h sleep` : "–")),
+          d.upright ? h("span", { class: "line" }, bar("up", UP[d.upright] / 24), h("em", {}, `${L.choiceText("upright", d.upright)} h up`)) : null,
+          d.sleep !== undefined ? h("span", { class: "line" }, bar("zz", d.sleep / 24), h("em", {}, `${d.sleep} h sleep`)) : null,
+          d.wake ? h("span", { class: "did-line" }, `After getting up: ${L.wakeText(d.wake)}`) : null,
           d.acts ? h("span", { class: "did-line" }, d.acts.map(a => a.name).join(", ")) : null)
-          : h("span", { class: "nothing" }, "Nothing logged"),
+          : h("span", { class: "nothing" }, crash ? "Crash. Nothing else logged" : "Nothing logged"),
         h("span", { class: "tags" }, crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null)));
     })),
     crashes.length ? h("section", { class: "crash-list" }, h("h2", {}, "Crashes"), crashes.map(c => h("button", { type: "button", class: "btn soft wide left", onclick: () => crashSheet(c.id), key: c.id }, L.crashTitle(c)))) : null,
@@ -458,7 +495,7 @@ function summarySheet() {
       }, "btn main wide"),
       h("dl", { class: "facts" }, m.facts.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])),
       m.activities.length ? [h("h3", {}, "What she did"), h("ul", {}, m.activities.map(([name, days, time, drain]) => h("li", {}, h("b", {}, name), `: ${L.plural(+days, "day")}`, time !== "–" ? `, ${time}` : "", drain !== "–" ? `. Drain: ${drain}` : "")))] : null,
-      m.crashes.length ? [h("h3", {}, "Crashes"), m.crashes.map(c => h("p", {}, c.title))] : null,
+      m.crashes.length ? [h("h3", {}, "Crashes"), m.crashes.map(c => [h("p", {}, c.title), c.lines.map(l => h("p", { class: "hint" }, l))])] : null,
       m.details.map(([t, lines]) => [h("h3", {}, t), lines.map(l => h("p", { class: "hint" }, l))]),
       m.notes.length ? [h("h3", {}, "Notes"), m.notes.map(n => h("p", { class: "hint" }, n))] : null,
       h("p", { class: "hint" }, "The PDF also has a day-by-day table and the three days before each crash."),
@@ -509,35 +546,92 @@ const lookPicker = () => [h("div", { class: "looks", role: "group", "aria-label"
   h("button", { type: "button", class: `look look-${k}`, "aria-pressed": String(S.data.settings.look === k), key: `look-${k}`, onclick: () => setting({ look: k }) }, h("i", { "data-look": k, "data-shade": shade() }), h("span", {}, name)))),
   chips("shade", Object.entries(L.SHADES), v => S.data.settings.shade === v, v => setting({ shade: v }), { cls: "three", label: "Light or dark" })];
 
-function settingsSheet() {
-  sheet("Settings", close => {
-    const d = S.data, active = L.detailOn(d, S.today);
-    return [
-      h("h3", {}, "Look"), lookPicker(),
+// ---------- background ----------
+async function choosePhoto(input) {
+  const file = input.files[0];
+  input.value = "";
+  if (!file) return;
+  toast("Getting your photo ready\u2026");
+  try {
+    const photo = await shrinkPhoto(file);
+    await store.savePhoto(photo);
+    S.photo = photo;
+  } catch { return toast("That photo couldn't be used. Please try another one."); }
+  setting({ bg: "photo" });
+  toast("Photo added, in your look's colors");
+}
+
+async function removePhoto() {
+  const photo = S.photo;
+  const put = async p => { try { await store.savePhoto(p); S.photo = p; } catch { toast("That didn't work. Please try again."); } };
+  await put(null);
+  setting({ bg: "match" });
+  toast("Photo removed", async () => { await put(photo); setting({ bg: "photo" }); });
+}
+
+function backgroundPicker() {
+  const now = background(), set = S.data.settings;
+  const file = (label, cls) => h("label", { class: `${cls} file` }, h("span", {}, label), h("input", { type: "file", accept: "image/*", "aria-label": label, onchange: e => choosePhoto(e.target), key: "photo-file" }));
+  const group = chips("bg", Object.entries(L.BACKGROUNDS).filter(([k]) => k !== "photo" || S.photo), v => now === v, v => setting({ bg: v }), { cls: "two", labelledby: "t-bg" });
+  if (!S.photo) group.append(file("Use my photo", "chip add"));
+  return [group,
+    now === "none" ? null : h("div", { class: "field part" }, h("span", { id: "t-strong" }, "How strong"), chips("bgStrength", Object.entries(L.BG_STRENGTHS), v => set.bgStrength === v, v => setting({ bgStrength: v }), { cls: "two", labelledby: "t-strong" })),
+    now === "photo" ? [
+      h("label", { class: "field" }, h("span", {}, "Which part shows"), h("input", { type: "range", min: 0, max: 100, step: 5, value: set.bgPosition, key: "bg-position", oninput: e => place(+e.target.value), onchange: e => setting({ bgPosition: +e.target.value }) })),
+      h("div", { class: "pair" }, file("Another photo", "btn soft"), btn("Remove photo", removePhoto, "btn soft"))] : null,
+    h("p", { class: "hint" }, "Everything takes on your look's colors, your photo too. A photo stays on this phone and isn't part of a backup."),
+  ];
+}
+
+const photoBox = document.getElementById("photo");
+const place = v => { photoBox.style.backgroundPosition = `${v}% ${v}%`; };
+let painted = "", photoUrl = null;
+async function paintPhoto() {
+  const set = S.data.settings, show = background() === "photo" && S.view !== "crash" && !app.querySelector(".install");
+  photoBox.hidden = !show;
+  if (!show) return;
+  place(set.bgPosition);
+  const key = [S.photo.id, set.look, shade(), set.bgStrength].join();
+  if (key === painted) return;
+  painted = key;
+  const css = getComputedStyle(document.documentElement);
+  const color = name => { const v = css.getPropertyValue(name).trim(); return [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16)); };
+  try {
+    const blob = await tintPhoto(S.photo, { page: color("--bg"), toward: color("--accent"), text: color("--text"), light: shade() === "light", clear: set.bgStrength === "clear" });
+    if (key !== painted) return;
+    if (photoUrl) URL.revokeObjectURL(photoUrl);
+    photoUrl = URL.createObjectURL(blob);
+    photoBox.style.backgroundImage = `url(${photoUrl})`;
+  } catch { painted = ""; photoBox.hidden = true; }
+}
+
+// ---------- settings ----------
+function settingsView() {
+  const d = S.data, active = L.detailOn(d, S.today);
+  const card = (title, ...kids) => h("section", { class: "card" }, h("h2", {}, title), kids);
+  return [
+    pageHead("Settings"),
+    updateNote(),
+    card("Look", lookPicker(), h("h3", { id: "t-bg" }, "Background"), backgroundPicker(),
       h("h3", {}, "Text size"),
       chips("text", Object.entries(L.TEXT_SIZES), v => d.settings.text === v, v => setting({ text: v }), { cls: "two", label: "Text size" }),
-      h("p", { class: "hint" }, "This is on top of the Text Size set for the whole phone."),
-      h("h3", {}, "My activities"),
-      btn("Edit my list", activityListSheet, "btn soft wide"),
-      h("h3", {}, "My crash plan"),
-      btn("Edit my plan", planSheet, "btn soft wide"),
-      h("h3", {}, "Two-week detail"),
-      h("p", { class: "hint" }, active ? `${L.SETS[active]} questions are on until ${L.formatDate(d.detail.end)}. Picking another replaces them.` : "A few extra questions before an appointment. They stop by themselves after 14 days. Don't wait to finish this before calling the doctor."),
-      chips("set", Object.entries(L.SETS), v => active === v, v => { commit(active === v ? L.stopDetail(S.data) : L.startDetail(S.data, v, S.today)); refreshSheets(); }, { cls: "three", label: "Two-week detail" }),
-      h("h3", {}, "Period marker"),
-      h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.settings.period, key: "period-on", onchange: e => { commit({ ...S.data, settings: { ...S.data.settings, period: e.target.checked } }); refreshSheets(); } }), h("span", {}, "Show it under More")),
-      h("h3", {}, "Backup"),
+      h("p", { class: "hint" }, "This is on top of the Text Size set for the whole phone.")),
+    card("What I track",
+      btn("Edit my activities", activityListSheet, "btn soft wide"), btn("Edit my crash plan", planSheet, "btn soft wide"),
+      h("label", { class: "check" }, h("input", { type: "checkbox", checked: d.settings.period, key: "period-on", onchange: e => setting({ period: e.target.checked }) }), h("span", {}, "Show a period marker under More"))),
+    card("Extra questions for the doctor",
+      h("p", { class: "hint" }, active ? `${L.SETS[active]} questions are on until ${L.formatDate(d.detail.end)}. Picking another replaces them.` : "A few more questions before an appointment. They stop by themselves after 14 days. Don't wait to finish this before calling the doctor."),
+      chips("set", Object.entries(L.SETS), v => active === v, v => commit(active === v ? L.stopDetail(S.data) : L.startDetail(S.data, v, S.today)), { cls: "three", label: "Two-week detail" })),
+    card("Backup",
       h("p", { class: "hint" }, `${d.settings.lastBackup ? `Last backup: ${L.formatDate(d.settings.lastBackup)}. ` : "No backup yet. "}A backup is a file anyone who opens it can read. In iCloud Drive, a copy is stored with Apple.`),
       btn("Save a backup", backup, "btn soft wide"),
-      h("label", { class: "btn soft wide file" }, "Restore from a backup", h("input", { type: "file", accept: ".json,.txt,application/json,text/plain", onchange: e => restore(e.target), key: "restore" })),
-      h("h3", {}, "Privacy"),
+      h("label", { class: "btn soft wide file" }, "Restore from a backup", h("input", { type: "file", accept: ".json,.txt,application/json,text/plain", onchange: e => restore(e.target), key: "restore" }))),
+    card("Privacy",
       h("p", { class: "hint" }, "What you log stays on this phone unless you share a summary or save a backup. No account, no tracking. Anyone who can unlock this phone can open this app."),
       btn("Delete everything", deleteSheet, "link danger"),
       h("p", { class: "hint" }, `Version ${APP_VERSION}. The app looks for a new one each time it's opened online.`),
-      updateNote(),
-      demo ? h("p", {}, h("a", { href: location.pathname }, "Leave the sample")) : h("p", {}, h("a", { href: "?sample" }, "Look around with sample entries")),
-    ];
-  });
+      h("p", {}, demo ? h("a", { href: location.pathname }, "Leave the sample") : h("a", { href: "?sample" }, "Look around with sample entries"))),
+  ];
 }
 
 function planSheet() {
@@ -573,10 +667,10 @@ async function restore(input) {
 
 function deleteSheet() {
   sheet("Delete everything?", close => [
-    h("p", {}, "This removes every entry, crash and note from this phone. It can't be undone. Backups you saved somewhere else stay there."),
+    h("p", {}, "This removes every entry, crash, note and background photo from this phone. It can't be undone. Backups you saved somewhere else stay there."),
     btn("Delete everything", async () => {
       try { await store.clear(); } catch { return toast("It couldn't be deleted. Please try again."); }
-      S.data = L.emptyData(); S.view = "today"; S.day = S.today;
+      S.data = L.emptyData(); S.photo = null; S.view = "today"; S.day = S.today;
       [...sheets].reverse().forEach(s => s.dlg.close());
       render(true); if (demo) S.data.settings.welcomed = true; else welcome();
     }, "btn danger-btn wide"),
@@ -603,9 +697,8 @@ function keepFocus(root, draw) {
 }
 
 function dock() {
-  const tab = (view, label, ic) => h("button", { type: "button", class: "tab", "aria-current": S.view === view ? "page" : undefined, key: `tab-${view}`, onclick: () => { S.view = view; S.act = null; if (view === "today") S.day = S.today; else S.lookEnd = S.today; render(true); } }, ic(), h("span", {}, label));
-  return h("nav", { class: "dock", "aria-label": "Main" }, tab("today", "Today", ICONS.today),
-    h("button", { type: "button", class: "crash-btn", onclick: pressCrash, key: "crash" }, ICONS.crash(), h("span", {}, L.openCrash(S.data) ? "My crash plan" : "I'm in a crash")), tab("look", "Look back", ICONS.look));
+  const tab = (view, label, ic) => h("button", { type: "button", class: "tab", "aria-current": S.view === view ? "page" : undefined, key: `tab-${view}`, onclick: () => { S.view = view; if (view === "today") S.day = S.today; else S.lookEnd = S.today; render(true); } }, ic(), h("span", {}, label));
+  return h("nav", { class: "dock", "aria-label": "Main" }, tab("today", "Today", ICONS.today), tab("look", "Look back", ICONS.look), tab("settings", "Settings", ICONS.gear));
 }
 
 const phoneIsLight = matchMedia("(prefers-color-scheme: light)");
@@ -616,21 +709,25 @@ function paint(look) {
   Object.assign(root.dataset, { look, shade: shade() });
   // The stylesheet starts from the iPhone's own Text Size. Her choice here scales that, and everything is sized from it.
   root.style.fontSize = "";
-  const phone = parseFloat(getComputedStyle(root).fontSize), size = phone * { small: .9, medium: 1, large: 1.2, xl: 1.4 }[S.data.settings.text];
-  if (size !== phone) root.style.fontSize = `${size < phone ? Math.max(size, Math.min(phone, 14)) : Math.max(phone, Math.min(size, 30))}px`;
-  root.toggleAttribute("data-roomy", innerWidth / parseFloat(getComputedStyle(root).fontSize) < 20);
+  const phone = parseFloat(getComputedStyle(root).fontSize), size = phone * { xs: .72, small: .85, medium: 1, large: 1.2 }[S.data.settings.text];
+  if (size !== phone) root.style.fontSize = `${size < phone ? Math.max(size, Math.min(phone, 11.5)) : Math.max(phone, Math.min(size, 30))}px`;
+  // How many letters fit across: with few, the layout gives words more room.
+  const across = innerWidth / parseFloat(getComputedStyle(root).fontSize);
+  root.toggleAttribute("data-roomy", across < 20);
+  root.toggleAttribute("data-tight", across < 15);
 }
 
 function render(top = false) {
   paint(S.data.settings.look);
   keepFocus(document.body, () => {
-    const content = S.view === "crash" ? crashView() : S.view === "look" ? lookView() : todayView();
+    const content = S.view === "crash" ? crashView() : S.view === "look" ? lookView() : S.view === "settings" ? settingsView() : todayView();
     app.replaceChildren(
       demo ? h("p", { class: "banner" }, "Sample entries. Nothing here is saved. ", h("a", { href: location.pathname }, "Leave")) : "",
       S.saveError ? h("p", { class: "banner bad", role: "alert" }, "Not saved. This phone's storage isn't working. ", btn("Try again", persist, "link inline")) : "",
       h("main", { class: `view-${S.view}` }, content), S.view === "crash" ? "" : dock());
     document.body.classList.toggle("crash-mode", S.view === "crash");
   });
+  paintPhoto(); pinned();
   if (top) { scrollTo(0, 0); app.querySelector("h1")?.focus({ preventScroll: true }); }
 }
 
@@ -659,6 +756,10 @@ async function updateNow() {
   newVersion.postMessage("update");
 }
 
+// Only while the crash button is pinned does it need a backing.
+const pinned = () => { const row = app.querySelector(".actions"); if (row) row.classList.toggle("stuck", scrollY > 0 && row.getBoundingClientRect().top <= parseFloat(getComputedStyle(row).top) + 1); };
+addEventListener("scroll", pinned, { passive: true });
+
 function checkDay() {
   const now = todayNow();
   if (now === S.today) return;
@@ -675,6 +776,8 @@ async function start() {
     const saved = await store.load();
     if (demo) S.data = L.sampleData(S.today);
     else if (saved) S.data = L.readData(saved, S.today);
+    // A missing photo is no reason to keep her from her entries.
+    S.photo = await store.loadPhoto().catch(() => null) || null;
   } catch (e) {
     // Never start fresh on top of data that couldn't be read.
     app.replaceChildren(h("main", { class: "install" }, h("h1", {}, "Your entries couldn't be opened"), h("p", {}, "Nothing was changed or deleted. Close the app fully and open it again. If this keeps happening, keep the app installed and ask for help before restoring a backup."), h("p", { class: "hint" }, String(e?.message || e))));
@@ -684,9 +787,9 @@ async function start() {
   render();
   if (!S.data.settings.welcomed) welcome();
   if (!demo) navigator.storage?.persist?.().catch(() => {});
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { paint(S.data.settings.look); checkDay(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { paint(S.data.settings.look); paintPhoto(); checkDay(); } });
   setInterval(checkDay, 60000);
-  phoneIsLight.addEventListener("change", () => { paint(S.data.settings.look); refreshSheets(); });
+  phoneIsLight.addEventListener("change", () => { render(); refreshSheets(); });
 }
 
 // On a developer's own computer the offline copy only gets in the way, unless a test asks for it.
