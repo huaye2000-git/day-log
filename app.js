@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "15"; // Same number as VERSION in sw.js.
+const APP_VERSION = "16"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
@@ -407,7 +407,7 @@ function graphCard() {
   const g = L.graphs(S.data, S.lookEnd, S.span), n = g.dates.length;
   const box = (i, height) => `M${i + 0.12} ${40 - height}h.76v${height}h-.76z`;
   const shaded = g.crash.map((c, i) => (c ? `M${i} 0h1v40h-1z` : "")).join("");
-  const at = i => L.formatDate(g.dates[i]);
+  const at = i => L.formatDate(g.dates[i]), unrated = (x, v) => x.key === "crash" && v === 0;
   return h("section", { class: "card graphs", "aria-labelledby": "t-graphs" }, cardTitle("look", "t-graphs", "How it's been"),
     g.list.length ? null : h("p", { class: "hint" }, "Nothing was logged in these dates, so there's nothing to show."),
     g.list.map(x => h("figure", { key: `graph-${x.key}` },
@@ -416,10 +416,11 @@ function graphCard() {
         h("svg", { viewBox: `0 0 ${n} 40`, preserveAspectRatio: "none", role: "img", "aria-label": `${x.title}, ${at(0)} to ${at(n - 1)}: ${x.range}. Each day is listed below.` },
           h("path", { d: shaded, class: "shade" }), h("path", { d: `M0 0H${n}M0 20H${n}M0 40H${n}`, class: "grid" }),
           // A short stub means she answered with "none" or didn't rate it, which is different from a gap.
-          h("path", { d: x.values.map((v, i) => (v === null ? "" : box(i, Math.max(2, v * 40)))).join(""), class: "bars-fill" }))))),
+          h("path", { d: x.values.map((v, i) => (v === null || unrated(x, v) ? "" : box(i, Math.max(2, v * 40)))).join(""), class: "bars-fill" }),
+          x.key === "crash" ? h("path", { d: x.values.map((v, i) => (unrated(x, v) ? box(i, 40) : "")).join(""), class: "bars-fill unrated" }) : null)))),
     g.list.length ? [
       h("div", { class: "plot dates", "aria-hidden": "true" }, h("div", { class: "axis" }), h("div", {}, h("span", {}, at(0)), h("span", {}, at(Math.floor(n / 2))), h("span", {}, at(n - 1)))),
-      h("p", { class: "hint" }, g.crash.some(Boolean) ? "Shaded days are crash days. " : "", "Gaps are days without an answer. What came before a crash isn't always the cause.",
+      h("p", { class: "hint" }, g.crash.some(Boolean) ? "Shaded days are crash days. " : "", g.list[0].values.includes(0) ? "A pale crash bar means it wasn't rated. " : "", "Gaps are days without an answer. What came before a crash isn't always the cause.",
         g.logged < 5 ? " The graphs fill in as you log more days." : "")] : null);
 }
 

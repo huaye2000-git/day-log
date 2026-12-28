@@ -423,16 +423,17 @@ export function graphs(data, end, count) {
   const slept = days.map(d => d.sleep).filter(v => v !== undefined), low = Math.min(...slept), high = Math.max(...slept);
   const head = days.filter(d => d.headache), had = head.filter(d => d.headache !== "no").length, crashed = days.filter(d => d.crash).length;
   const all = [
+    ["crash", "Crash", "Needed help", "Slowed down", d => (d.crash ? (d.crash.worst || 0) / 4 : null), () => (crashed ? plural(crashed, "day") : "None marked")],
     ["energy", "Energy", "Lots", "Almost none", levels("energy"), () => span("energy")],
     ["sleep", "Sleep, with naps", hours(longest), hours(0), d => (d.sleep === undefined ? null : d.sleep / longest), () => (low === high ? hours(low) : `${low} to ${hours(high)}`)],
     ["upright", "Hours upright", "8+ h", "0\u20131 h", levels("upright"), () => span("upright", " h")],
     ["headache", "Headache", "On waking", "No", d => ({ no: 0, later: 0.5, waking: 1 }[d.headache] ?? null), () => `${had} of ${plural(head.length, "answered day")}`],
-    ["crash", "Crash", "Needed help", "Slowed down", d => (d.crash ? (d.crash.worst || 0) / 4 : null), () => plural(crashed, "day")],
   ];
   return {
     dates, crash: days.map(d => !!d.crash), logged: days.filter(hasContent).length,
     list: all.map(([key, title, top, bottom, value, range]) => ({ key, title, top, middle: key === "headache" ? "Later" : undefined, bottom, values: days.map(value), range }))
-      .filter(g => g.values.some(v => v !== null)).map(g => ({ ...g, range: g.range() })),
+      // The crash row always shows, so an empty one can be seen to be empty.
+      .filter(g => g.values.some(v => v !== null) || (g.key === "crash" && days.some(hasContent))).map(g => ({ ...g, range: g.range() })),
   };
 }
 
