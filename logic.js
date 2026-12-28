@@ -1,7 +1,7 @@
 // Data rules and calculations. No screen code, so a native app can reuse the same format.
 
 export const FORMAT = "day-log";
-export const VERSION = 3;
+export const VERSION = 4;
 export const DETAIL_DAYS = 14;
 
 const YES_NO = [[false, "No"], [true, "Yes"]];
@@ -68,7 +68,7 @@ export const STARTER_PLAN = [
 
 export function emptyData() {
   return {
-    format: FORMAT, version: VERSION, days: {}, crashes: [],
+    format: FORMAT, version: VERSION, days: {},
     activities: STARTER_ACTIVITIES, plan: { steps: STARTER_PLAN, signs: "" }, detail: null,
     settings: { look: "pink", shade: "light", text: "medium", bg: "match", bgStrength: "soft", bgPosition: 50, period: false, welcomed: false, lastBackup: null },
   };
@@ -141,6 +141,8 @@ export function cleanDay(raw) {
     return act;
   });
   if (acts.length) out.acts = acts;
+  // A crash belongs to a day. An empty record is a complete answer: she was in a crash.
+  if (raw.crash && typeof raw.crash === "object") out.crash = crashDetails(raw.crash);
   if (Array.isArray(raw.meds)) {
     const meds = raw.meds.slice(0, 10).map(cleanMed).filter(Boolean);
     if (meds.length) out.meds = meds;
@@ -224,52 +226,19 @@ export const stopDetail = data => ({ ...data, detail: null });
 export const detailOn = (data, iso) => (data.detail && iso >= data.detail.start && iso <= data.detail.end ? data.detail.set : null);
 
 // ---------- crashes ----------
-// An unfinished crash counts only the days someone confirmed. A finished one counts every day from start to end.
-export const crashDates = c => (c.end ? datesFrom(c.start, c.end) : c.confirmed);
-export const openCrash = data => data.crashes.find(c => !c.end) || null;
-export const crashOn = (data, iso) => data.crashes.find(c => crashDates(c).includes(iso)) || null;
+// She logs a crash day by day, so nothing ever has to be ended. Crash days in a row are read as one crash.
+export const crashOn = (data, iso) => data.days[iso]?.crash || null;
+export const startsCrash = (data, iso) => !crashOn(data, addDays(iso, -1));
+export const setCrash = (data, iso, now) => (crashOn(data, iso) ? data : setField(data, iso, "crash", {}, now));
+export const removeCrash = (data, iso, now) => setField(data, iso, "crash", undefined, now);
 
-export function crashError(data, crash, today) {
-  if (!isISO(crash.start) || (crash.end && !isISO(crash.end))) return "Please choose a date.";
-  if (crash.start > today || (crash.end && crash.end > today)) return "That date hasn't happened yet.";
-  if (daysBetween(crash.start, today) > 3650) return "Please check the year.";
-  if (crash.end && crash.end < crash.start) return "The last day can't be before the first day.";
-  const until = c => c.end || "9999-12-31";
-  const clash = data.crashes.some(c => c.id !== crash.id && c.start <= until(crash) && until(c) >= crash.start);
-  return clash ? "Those days are already part of another crash." : "";
-}
-
-const putCrash = (data, crash) => ({
-  ...data, crashes: [...data.crashes.filter(c => c.id !== crash.id), crash].sort((a, b) => a.start.localeCompare(b.start)),
-});
-
-function checked(data, crash, today) {
-  const error = crashError(data, crash, today);
-  if (error) throw new Error(error);
-  return putCrash(data, crash);
-}
-
-// Pressing the button on a day already inside a finished crash reopens that crash instead of clashing with it.
-export function startCrash(data, today, id) {
-  if (openCrash(data)) return data;
-  const same = crashOn(data, today);
-  if (same) return putCrash(data, { ...same, end: null, confirmed: datesFrom(same.start, today) });
-  return checked(data, { id, start: today, end: null, confirmed: [today] }, today);
-}
-
-export function moveCrashStart(data, crash, start, today) {
-  if (!isISO(start) || start > today) return checked(data, { ...crash, start }, today);
-  const last = crash.end ? null : [...crash.confirmed].sort().pop();
-  const confirmed = crash.end ? [] : datesFrom(start, last > start ? last : start);
-  return checked(data, { ...crash, start, confirmed }, today);
-}
-
-export const confirmCrashDay = (data, crash, iso) =>
-  crash.end || crash.confirmed.includes(iso) || iso < crash.start ? data : putCrash(data, { ...crash, confirmed: [...crash.confirmed, iso].sort() });
-
-export function endCrash(data, crash, end, today) {
-  if (!isISO(end)) throw new Error("Please choose a date.");
-  return checked(data, { ...crash, end, confirmed: [] }, today);
+export function crashes(data) {
+  const out = [];
+  for (const iso of Object.keys(data.days).filter(d => data.days[d].crash).sort()) {
+    const last = out.at(-1);
+    if (last && addDays(last.end, 1) === iso) last.end = iso; else out.push({ start: iso, end: iso });
+  }
+  return out;
 }
 
 function crashDetails(raw) {
@@ -285,15 +254,13 @@ function crashDetails(raw) {
 }
 
 // A part of the day and an exact time would only repeat or contradict each other, so the newer answer replaces the older.
-export function updateCrash(data, id, change) {
-  const c = data.crashes.find(x => x.id === id);
+export function updateCrash(data, iso, change, now) {
+  const c = crashOn(data, iso);
   if (!c) return data;
-  const next = { ...c, ...("time" in change && change.time ? { part: undefined } : {}), ...("part" in change && change.part ? { time: undefined } : {}), ...change };
-  return putCrash(data, { id: c.id, start: c.start, end: c.end, confirmed: c.confirmed, ...crashDetails(next) });
+  return setField(data, iso, "crash", { ...c, ...("time" in change && change.time ? { part: undefined } : {}), ...("part" in change && change.part ? { time: undefined } : {}), ...change }, now);
 }
 
-export const hasCrashDetails = c => Object.keys(crashDetails(c)).length > 0;
-export const addPastCrash = (data, iso, id, today) => checked(data, { id, start: iso, end: iso, confirmed: [] }, today);
+export const hasCrashDetails = c => Object.keys(c).length > 0;
 
 export function clockText(t) {
   const [h, m] = t.split(":").map(Number);
@@ -310,14 +277,9 @@ export function crashFacts(c) {
   ].filter(Boolean);
 }
 
-export const removeCrash = (data, id) => ({ ...data, crashes: data.crashes.filter(c => c.id !== id) });
-
 export const daysAround = (data, start, before = 3) => datesFrom(addDays(start, -before), start).map(date => ({ date, day: data.days[date] || null }));
 
-export function crashTitle(c) {
-  if (!c.end) return `From ${formatDate(c.start)}, not marked as ended (${plural(c.confirmed.length, "day")} confirmed)`;
-  return c.start === c.end ? `${formatDate(c.start)} (1 day)` : `${formatDate(c.start)} to ${formatDate(c.end)} (${crashDates(c).length} days)`;
-}
+export const crashTitle = c => (c.start === c.end ? `${formatDate(c.start)} (1 day)` : `${formatDate(c.start)} to ${formatDate(c.end)} (${daysBetween(c.start, c.end) + 1} days)`);
 
 // ---------- doctor summary ----------
 export const hours = n => `${n} h`;
@@ -329,6 +291,7 @@ function shareable(day, include) {
   if (!include.notes) delete out.note;
   if (!include.parentNotes) delete out.parentNote;
   if (!include.period) delete out.period;
+  if (out.crash && !include.notes) { out.crash = { ...out.crash }; delete out.crash.note; }
   return hasContent(out) ? out : null;
 }
 
@@ -422,9 +385,10 @@ export function summaryModel(data, end, count = 14, include = {}) {
   facts.push(["Crash days marked", inRange ? `${inRange} in these ${count} days` : "None marked. This doesn't mean there were none."]);
   facts.push(["Mood", "Not tracked here. Please ask."]);
 
-  const crashes = data.crashes.filter(c => crashDates(c).some(d => d >= rows[0].date && d <= end)).map(c => ({
+  const inPeriod = crashes(data).filter(c => c.end >= rows[0].date && c.start <= end).map(c => ({
     title: crashTitle(c),
-    lines: crashFacts(c).filter(f => f[0] !== "Her note" || include.notes).map(([k, v]) => `${k}: ${v}`),
+    lines: datesFrom(c.start, c.end).map(iso => [iso, crashFacts(shareable(data.days[iso], include).crash)]).filter(x => x[1].length)
+      .map(([iso, facts]) => `${formatDate(iso)}: ${facts.map(([k, v]) => `${k.toLowerCase()}: ${v}`).join("; ")}`),
     rows: daysAround(data, c.start).map(r => dayRow({ date: r.date, day: shareable(r.day, include), crash: r.date === c.start })),
   }));
   const notes = [];
@@ -436,7 +400,7 @@ export function summaryModel(data, end, count = 14, include = {}) {
   return {
     title: "Day Log summary",
     range: `${formatDate(rows[0].date, long)} to ${formatDate(end, long)}`,
-    facts, crashes, activities, activityHead: ["Activity", "Days", "Time per day", "How much it drained her"],
+    facts, crashes: inPeriod, activities, activityHead: ["Activity", "Days", "Time per day", "How much it drained her"],
     head: ["Day", "Energy", "Upright", "Sleep", "Headache", "What she did / markers", ""],
     // Over a long period, empty days are left out of the table so the doctor isn't handed pages of dashes.
     rows: (count > LONG_PERIOD ? rows.filter(r => r.day || r.crash) : rows).map(dayRow),
@@ -448,7 +412,7 @@ export function summaryModel(data, end, count = 14, include = {}) {
 
 // ---------- loading, backup and restore ----------
 export function readData(raw, today) {
-  if (!raw || raw.format !== FORMAT || !raw.days || typeof raw.days !== "object" || !Array.isArray(raw.crashes)) throw new Error("This file isn't a Day Log backup.");
+  if (!raw || raw.format !== FORMAT || !raw.days || typeof raw.days !== "object" || (!(raw.version >= 4) && !Array.isArray(raw.crashes))) throw new Error("This file isn't a Day Log backup.");
   if (raw.version > VERSION) throw new Error("This backup is from a newer version of Day Log.");
   // A day ahead is allowed so that travelling west doesn't drop entries.
   const latest = addDays(today, 1);
@@ -457,15 +421,11 @@ export function readData(raw, today) {
     const day = cleanDay(d);
     if (isISO(iso) && iso <= latest && hasContent(day)) data.days[iso] = day;
   }
-  for (const c of raw.crashes) {
-    if (!c || typeof c.id !== "string" || !c.id) continue;
-    const crash = { id: c.id.slice(0, 60), start: c.start, end: c.end || null, confirmed: [], ...crashDetails(c) };
-    if (crashError(data, crash, latest)) continue;
-    if (!crash.end) {
-      const extra = (Array.isArray(c.confirmed) ? c.confirmed : []).filter(d => isISO(d) && d >= c.start && d <= latest);
-      crash.confirmed = [...new Set([c.start, ...extra])].sort();
-    }
-    data = putCrash(data, crash);
+  // Up to version 3 a crash was one record with a first and last day. Its answers go on its first day.
+  for (const c of raw.version >= 4 ? [] : raw.crashes) {
+    if (!c || !isISO(c.start) || c.start > latest || (c.end && (!isISO(c.end) || c.end < c.start))) continue;
+    const marked = c.end ? datesFrom(c.start, c.end).slice(0, 366) : [c.start, ...(Array.isArray(c.confirmed) ? c.confirmed : []).filter(d => isISO(d) && d > c.start)];
+    for (const iso of marked) if (iso <= latest) data.days[iso] = cleanDay({ ...data.days[iso], crash: iso === c.start ? c : {} });
   }
   if (Array.isArray(raw.activities)) data.activities = cleanActivities(raw.activities);
   data.plan = { steps: typeof raw.plan?.steps === "string" ? raw.plan.steps.slice(0, 2000) : STARTER_PLAN, signs: typeof raw.plan?.signs === "string" ? raw.plan.signs.slice(0, 500) : "" };
@@ -495,7 +455,7 @@ export function parseBackup(text, today) {
 export function describeData(data) {
   const dates = Object.keys(data.days).sort();
   const span = dates.length ? ` (${formatDate(dates[0])} to ${formatDate(dates.at(-1))})` : "";
-  return `${plural(dates.length, "day")}${span} and ${data.crashes.length} ${data.crashes.length === 1 ? "crash" : "crashes"}`;
+  return `${plural(dates.length, "day")}${span} and ${crashes(data).length} ${crashes(data).length === 1 ? "crash" : "crashes"}`;
 }
 
 export function backupDue(data, today) {
@@ -520,6 +480,9 @@ export function sampleData(today) {
     const acts = list?.map(([n, mins, drain]) => ({ ...STARTER_ACTIVITIES[n - 1], mins, drain }));
     data.days[addDays(today, i - 13)] = cleanDay({ energy, upright, acts, sleep, wake: sleep && ["worn", "tired", "tired", "ok"][energy - 1], headache, painMed, tooMuch, updatedAt: 1 });
   });
-  data.crashes = [{ id: "sample", start: addDays(today, -8), end: addDays(today, -6), confirmed: [], part: "waking", worst: 3, around: ["home", "loud"] }];
+  [{ part: "waking", worst: 3, around: ["home", "loud"] }, { worst: 4 }, { worst: 2 }].forEach((crash, i) => {
+    const iso = addDays(today, i - 8);
+    data.days[iso] = cleanDay({ ...data.days[iso], crash });
+  });
   return data;
 }

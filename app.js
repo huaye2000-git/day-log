@@ -10,10 +10,10 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "13"; // Same number as VERSION in sw.js.
+const APP_VERSION = "14"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", crashId: null, lookEnd: todayNow(), more: false, photo: null, saveError: false, justCrashed: false };
+const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), more: false, photo: null, saveError: false };
 const app = document.getElementById("app");
 const live = document.getElementById("live");
 const toastBox = document.getElementById("toast");
@@ -147,15 +147,13 @@ const background = () => (S.data.settings.bg === "photo" && !S.photo ? "match" :
 const helpBtn = () => h("button", { type: "button", class: "help", onclick: helpSheet, "aria-label": "Get help: when to get help, and who to call", key: "help" }, ICONS.heart(), h("span", {}, "Get help"));
 const cardTitle = (ic, id, title) => h("h2", { id }, h("i", { class: "badge", "aria-hidden": "true" }, ICONS[ic]()), title);
 
-// Always at the top of Today, and it stays there while she scrolls.
+// Always at the top of Today, and it stays there while she scrolls. One tap marks this day; the next day it asks again.
 function actionRow() {
-  const open = L.openCrash(S.data), here = L.crashOn(S.data, S.day), now = S.day === S.today;
-  const [label, more, act, on] = open && (now || here === open) ? [`Crash since ${open.start === S.today ? "today" : L.formatDate(open.start, { weekday: "long" })}`, "Open", openCrashView, true]
-    : here ? ["Crash day", "Details", () => crashSheet(here.id), true]
-    : now ? ["I'm in a crash", null, pressCrash, false]
-    : ["Add a crash on this day", null, addPastCrash, false];
+  const now = S.day === S.today, here = L.crashOn(S.data, S.day), again = !L.startsCrash(S.data, S.day);
+  const [label, more, act] = here ? ["Crash day", now ? "Open" : "Details", now ? openCrashView : () => crashSheet(S.day)]
+    : now ? [again ? "I'm still in a crash" : "I'm in a crash", null, pressCrash] : ["Add a crash on this day", null, addPastCrash];
   return h("div", { class: "actions" },
-    h("button", { type: "button", class: `crash-btn${on ? " on" : ""}`, onclick: act, key: "crash" }, ICONS.crash(), h("span", {}, label), more ? h("em", {}, more) : null), helpBtn());
+    h("button", { type: "button", class: `crash-btn${here ? " on" : ""}`, onclick: act, key: "crash" }, ICONS.crash(), h("span", {}, label), more ? h("em", {}, more) : null), helpBtn());
 }
 
 function energyCard(day) {
@@ -319,115 +317,85 @@ function medSheet(index, known) {
 function openCrashView() { S.view = "crash"; render(true); }
 
 function pressCrash() {
-  if (!L.openCrash(S.data)) attempt(() => {
-    S.data = L.startCrash(S.data, S.today, newId());
-    S.justCrashed = true;
-    persist();
-  });
+  S.data = L.setCrash(S.data, S.today);
+  persist();
   openCrashView();
 }
 
 function addPastCrash() {
-  const id = newId();
-  attempt(() => { commit(L.addPastCrash(S.data, S.day, id, S.today), { message: "Crash added", undo: true }); crashSheet(id); });
+  commit(L.setCrash(S.data, S.day), { message: "Crash added", undo: true });
+  crashSheet(S.day);
+}
+
+function takeCrashOff(iso) {
+  if (S.view === "crash") S.view = "today";
+  commit(L.removeCrash(S.data, iso), { message: "Crash removed", undo: true });
 }
 
 function crashView() {
-  const c = L.openCrash(S.data);
+  const c = L.crashOn(S.data, S.today);
   if (!c) { S.view = "today"; return todayView(); }
   const lines = S.data.plan.steps.split("\n").map(s => s.trim()).filter(Boolean);
-  const leave = () => { S.view = "today"; S.day = S.today; S.justCrashed = false; render(true); };
+  const leave = () => { S.view = "today"; S.day = S.today; render(true); };
   return h("div", { class: "dim" },
     h("div", { class: "top" }, helpBtn()),
-    h("h1", { tabindex: "-1" }, S.justCrashed ? "Crash saved" : "You're in a crash"),
-    h("p", { class: "hint" }, `It started ${c.start === S.today ? "today" : L.formatDate(c.start, { weekday: "long", month: "short", day: "numeric" })}.`),
+    h("h1", { tabindex: "-1" }, "Crash saved for today"),
+    h("p", { class: "hint" }, "If you're in one tomorrow too, just tap the button again."),
     h("div", { class: "crash-actions" },
-      c.start === S.today || c.confirmed.includes(S.today) ? null : btn("Still in it today", () => commit(L.confirmCrashDay(S.data, L.openCrash(S.data), S.today), { message: "Saved. Nothing else to do." }), "btn soft wide"),
-      btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(c.id), "btn soft wide", { key: "crash-details" }),
+      btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(S.today), "btn soft wide", { key: "crash-details" }),
       btn("Back to Today", leave, "btn soft wide", { key: "leave" }),
-      btn("This crash has ended", endSheet, "btn soft wide"),
-      S.justCrashed || c.start === S.today ? btn("I pressed this by mistake", undoCrash, "link quiet") : null),
+      btn("I pressed this by mistake", () => takeCrashOff(S.today), "link quiet")),
     h("h2", { class: "rest" }, "Rest now."),
     lines.length ? h("ul", { class: "plan" }, lines.map(l => h("li", {}, l))) : h("p", { class: "hint" }, "No plan written yet. You can add one in Settings on a better day."),
     h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan."));
 }
 
-function undoCrash() {
-  const c = L.openCrash(S.data);
-  S.view = "today"; S.justCrashed = false;
-  commit(L.removeCrash(S.data, c.id), { message: "Crash removed", undo: true });
-}
-
-function endSheet() {
-  const c = L.openCrash(S.data), yesterday = L.addDays(S.today, -1);
-  const finish = iso => attempt(() => {
-    const next = L.endCrash(S.data, L.openCrash(S.data), iso, S.today);
-    [...sheets].reverse().forEach(s => s.dlg.close());
-    S.view = "today"; S.day = S.today; S.justCrashed = false;
-    commit(next); crashSheet(c.id, true);
-  });
-  if (c.start === S.today) return finish(S.today);
-  let other = yesterday;
-  sheet("Which was the last crash day?", () => [
-    btn("Today", () => finish(S.today), "btn wide"), btn("Yesterday", () => finish(yesterday), "btn wide"),
-    c.start < yesterday ? h("div", { class: "pair" }, h("input", { type: "date", "aria-label": "Another day", min: c.start, max: S.today, value: other, onchange: e => { other = e.target.value; } }), btn("Use this day", () => finish(other))) : null,
-  ]);
-}
-
-// Everything she can say about a crash, whenever she feels like it. Each answer saves by itself.
-function crashSheet(id, justOver = false) {
-  sheet(justOver ? "Glad that one's over" : "About this crash", close => {
-    const c = S.data.crashes.find(x => x.id === id);
+// Everything she can say about one crash day, whenever she feels like it. Each answer saves by itself.
+// Only the first day in a row asks how it started; after that, just how bad the day was.
+function crashSheet(iso) {
+  const today = iso === S.today;
+  sheet(today ? "Today's crash" : `Crash on ${L.formatDate(iso)}`, close => {
+    const c = L.crashOn(S.data, iso);
     if (!c) return [];
-    const save = change => { commit(L.updateCrash(S.data, id, change)); refreshSheets(); };
-    const move = (start, end) => { attempt(() => {
-      // Read it again: a note being typed is saved without redrawing this sheet.
-      const latest = S.data.crashes.find(x => x.id === id);
-      commit(latest.end ? L.endCrash(S.data, { ...latest, start }, end, S.today) : L.moveCrashStart(S.data, latest, start, S.today), { message: "Dates saved", undo: true });
-    }); refreshSheets(); };
-    const around = c.around || [];
+    const save = change => { commit(L.updateCrash(S.data, iso, change)); refreshSheets(); };
+    const around = c.around || [], begins = L.startsCrash(S.data, iso) || c.part || c.time || c.around;
     return [
-      h("p", { class: "hint" }, justOver ? "Take it slowly. All of this is optional. You can skip it now and find it later in Look back." : "All of this is optional, and it saves as you go."),
-      h("section", { class: "q" }, h("h3", { id: "c-start" }, "When did it start?"),
-        h("div", { class: "times" },
-          h("label", { class: "field" }, h("span", {}, "First day"), h("input", { type: "date", max: S.today, value: c.start, onchange: e => move(e.target.value, c.end), key: "cs" })),
-          c.end ? h("label", { class: "field" }, h("span", {}, "Last day"), h("input", { type: "date", max: S.today, value: c.end, onchange: e => move(c.start, e.target.value), key: "ce" })) : null),
-        chips("part", L.CRASH_PARTS, v => c.part === v, v => save({ part: c.part === v ? undefined : v }), { cls: "three", labelledby: "c-start" }),
-        h("div", { class: "exact" }, h("label", { class: "field time" }, h("span", {}, "Or an exact time"), h("input", { type: "time", value: c.time || "", onchange: e => save({ time: e.target.value || undefined }), key: "c-time" })),
-          !c.end && c.start === S.today && !c.time && !c.part ? btn("Just now", () => save({ time: new Date().toTimeString().slice(0, 5) }), "btn soft") : null)),
-      h("section", { class: "q" }, h("h3", { id: "c-worst" }, c.end ? "How bad was it at its worst?" : "How bad has it been at its worst?"),
+      h("p", { class: "hint" }, "All of this is optional, and it saves as you go."),
+      h("section", { class: "q" }, h("h3", { id: "c-worst" }, today ? "How bad has it been today?" : "How bad was it that day?"),
         h("div", { class: "levels", role: "group", "aria-labelledby": "c-worst" }, L.CRASH_WORST.map(([v, title, text]) =>
           h("button", { type: "button", class: "level", "aria-pressed": String(c.worst === v), key: `worst:${v}`, onclick: () => save({ worst: c.worst === v ? undefined : v }) },
             h("i", { class: "dots", "aria-hidden": "true" }, [1, 2, 3, 4].map(n => h("b", { class: n <= v ? "full" : "" }))), h("span", {}, h("b", {}, title), h("small", {}, text))))),
         c.worst === 4 ? h("p", { class: "note-line" }, "If you can't manage eating, drinking or the bathroom, tell a parent now. ", btn("When to get help", helpSheet, "link inline", { key: "worst-help" })) : null),
-      h("section", { class: "q" }, h("h3", { id: "c-around" }, "What was going on when it started?"),
-        h("p", { class: "hint" }, "Just what was happening then. Crashes often start a day or two after doing too much, so this may not be the cause, and it isn't anyone's fault."),
-        chips("around", L.CRASH_AROUND, v => around.includes(v), v => save({ around: around.includes(v) ? around.filter(x => x !== v) : [...around, v] }), { labelledby: "c-around" })),
+      begins ? [
+        h("section", { class: "q" }, h("h3", { id: "c-start" }, "When did it start?"),
+          chips("part", L.CRASH_PARTS, v => c.part === v, v => save({ part: c.part === v ? undefined : v }), { cls: "three", labelledby: "c-start" }),
+          h("div", { class: "exact" }, h("label", { class: "field time" }, h("span", {}, "Or an exact time"), h("input", { type: "time", value: c.time || "", onchange: e => save({ time: e.target.value || undefined }), key: "c-time" })),
+            today && !c.time && !c.part ? btn("Just now", () => save({ time: new Date().toTimeString().slice(0, 5) }), "btn soft") : null)),
+        h("section", { class: "q" }, h("h3", { id: "c-around" }, "What was going on when it started?"),
+          h("p", { class: "hint" }, "Just what was happening then. Crashes often start a day or two after doing too much, so this may not be the cause, and it isn't anyone's fault."),
+          chips("around", L.CRASH_AROUND, v => around.includes(v), v => save({ around: around.includes(v) ? around.filter(x => x !== v) : [...around, v] }), { labelledby: "c-around" }))] : null,
       h("label", { class: "field" }, h("span", {}, "Anything else?"),
-        h("textarea", { rows: 2, maxlength: 1000, placeholder: "Only you see this unless you share it", key: "c-note", value: c.note || "", oninput: e => { S.data = L.updateCrash(S.data, id, { note: e.target.value }); persist(); } })),
-      btn("See the days before", () => beforeSheet(id), "btn soft wide"),
-      c.end && c.end === S.today ? btn("It hasn't ended", () => { close(); pressCrash(); }, "link") : null,
-      btn("Remove this crash", () => { close(); if (!c.end && S.view === "crash") S.view = "today"; commit(L.removeCrash(S.data, id), { message: "Crash removed", undo: true }); }, "link danger"),
-      h("p", { class: "hint" }, "Removing it takes away the crash and these answers. Everything else logged on those days stays."),
+        h("textarea", { rows: 2, maxlength: 1000, placeholder: "Only you see this unless you share it", key: "c-note", value: c.note || "", oninput: e => { S.data = L.updateCrash(S.data, iso, { note: e.target.value }); persist(); } })),
+      btn("See the days before", () => beforeSheet(L.crashes(S.data).find(x => x.start <= iso && x.end >= iso).start), "btn soft wide"),
+      btn("Remove this crash day", () => { close(); takeCrashOff(iso); }, "link danger"),
+      h("p", { class: "hint" }, "Removing it takes away the crash mark and these answers. Everything else you logged that day stays."),
     ];
-  }, { closeLabel: justOver ? "Not now" : "Done", onclose: () => render() });
+  }, { closeLabel: "Done", onclose: () => render() });
 }
 
 function dayFacts(day) {
   if (!day) return h("p", { class: "hint" }, "Nothing logged");
   const rows = [
     day.energy && ["Energy", L.choiceText("energy", day.energy)], day.acts && ["Did", h("ul", { class: "did" }, day.acts.map(a => h("li", {}, L.actText(a))))], day.tooMuch && ["More than she had energy for", L.choiceText("tooMuch", day.tooMuch)], day.upright && ["Upright", `${L.choiceText("upright", day.upright)} hours`],
-    day.sleep !== undefined && ["Sleep", `${day.sleep} hours`], day.wake && ["After getting up", L.choiceText("wake", day.wake)], day.headache && ["Headache", L.choiceText("headache", day.headache)], day.sick && ["Marked", "Sick"], day.note && ["Note", day.note],
+    day.sleep !== undefined && ["Sleep", `${day.sleep} hours`], day.wake && ["After getting up", L.choiceText("wake", day.wake)], day.headache && ["Headache", L.choiceText("headache", day.headache)], day.sick && ["Marked", "Sick"], day.crash?.worst && ["Crash", L.CRASH_WORST.find(o => o[0] === day.crash.worst)[1]], day.note && ["Note", day.note],
   ].filter(Boolean);
   return rows.length ? h("dl", {}, rows.map(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : h("p", { class: "hint" }, "Nothing logged");
 }
 
-function beforeSheet(id) {
-  const c = S.data.crashes.find(x => x.id === id);
-  if (!c) return;
+function beforeSheet(start) {
   sheet("The days before", () => [
     h("p", {}, "This is what was logged before the crash. It may not be the cause, and it isn't anyone's fault."),
-    L.daysAround(S.data, c.start).map(({ date, day }) => h("section", { class: "card day-card" }, h("h3", {}, L.formatDate(date, { weekday: "long", month: "short", day: "numeric" }), date === c.start ? h("span", { class: "tag" }, "Crash started") : null), dayFacts(day))),
+    L.daysAround(S.data, start).map(({ date, day }) => h("section", { class: "card day-card" }, h("h3", {}, L.formatDate(date, { weekday: "long", month: "short", day: "numeric" }), date === start ? h("span", { class: "tag" }, "Crash started") : null), dayFacts(day))),
   ]);
 }
 
@@ -440,7 +408,7 @@ function lookView() {
   // Both bars use the same 24-hour scale, so their lengths can be compared.
   const UP = { "0-1": 0.5, "2-3": 2.5, "4-5": 4.5, "6-7": 6.5, "8+": 9 };
   const bar = (cls, share) => { const f = h("i", { class: cls }); f.style.width = `${share * 100}%`; return h("span", { class: "bar" }, f); };
-  const crashes = [...S.data.crashes].reverse();
+  const crashes = L.crashes(S.data).reverse();
   return [
     pageHead("Look back",
       h("div", { class: "date small" },
@@ -450,7 +418,10 @@ function lookView() {
     btn("Doctor summary", summarySheet, "btn main wide"),
     L.backupDue(S.data, S.today) && !demo ? h("p", { class: "note-line" }, "It's been a while since a backup. ", btn("Save one", backup, "link inline")) : null,
     h("ol", { class: "days" }, dates.map(iso => {
-      const d = S.data.days[iso], crash = L.crashOn(S.data, iso);
+      const crash = L.crashOn(S.data, iso), day = S.data.days[iso];
+      const d = day && Object.keys(day).some(k => k !== "crash" && k !== "updatedAt") ? day : null;
+      const tags = [crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null].filter(Boolean);
+      const tagLine = tags.length ? h("span", { class: "tags" }, tags) : null;
       const label = [L.formatDate(iso, { weekday: "long", month: "long", day: "numeric" }), crash && "crash day", d ? [d.energy && `energy ${L.choiceText("energy", d.energy)}`, d.acts && d.acts.map(L.actText).join(", "), d.upright && `upright ${L.choiceText("upright", d.upright)} hours`, d.sleep !== undefined && `slept ${d.sleep} hours`, d.wake && `after getting up ${L.choiceText("wake", d.wake)}`, d.headache && `headache ${L.choiceText("headache", d.headache)}`].filter(Boolean).join(", ") : "nothing logged"].filter(Boolean).join(", ");
       return h("li", {}, h("button", { type: "button", class: `day${crash ? " crash" : ""}${d ? "" : " empty"}`, "aria-label": label, key: iso, onclick: () => { S.day = iso; S.view = "today"; S.more = false; render(true); } },
         h("span", { class: "when" }, h("b", {}, L.formatDate(iso, { weekday: "short" })), L.formatDate(iso, { day: "numeric" })),
@@ -459,11 +430,10 @@ function lookView() {
           d.upright ? h("span", { class: "line" }, bar("up", UP[d.upright] / 24), h("em", {}, `${L.choiceText("upright", d.upright)} h up`)) : null,
           d.sleep !== undefined ? h("span", { class: "line" }, bar("zz", d.sleep / 24), h("em", {}, `${d.sleep} h sleep`)) : null,
           d.wake ? h("span", { class: "did-line" }, `After getting up: ${L.wakeText(d.wake)}`) : null,
-          d.acts ? h("span", { class: "did-line" }, d.acts.map(a => a.name).join(", ")) : null)
-          : h("span", { class: "nothing" }, crash ? "Crash. Nothing else logged" : "Nothing logged"),
-        h("span", { class: "tags" }, crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null)));
+          d.acts ? h("span", { class: "did-line" }, d.acts.map(a => a.name).join(", ")) : null, tagLine)
+          : [h("span", { class: "nothing" }, crash ? "Nothing else logged" : "Nothing logged"), tagLine]));
     })),
-    crashes.length ? h("section", { class: "crash-list" }, h("h2", {}, "Crashes"), crashes.map(c => h("button", { type: "button", class: "btn soft wide left", onclick: () => crashSheet(c.id), key: c.id }, L.crashTitle(c)))) : null,
+    crashes.length ? h("section", { class: "crash-list" }, h("h2", {}, "Crashes"), crashes.map(c => h("button", { type: "button", class: "btn soft wide left", onclick: () => crashSheet(c.start), key: `crash-${c.start}` }, L.crashTitle(c)))) : null,
   ];
 }
 
@@ -783,7 +753,6 @@ async function start() {
     app.replaceChildren(h("main", { class: "install" }, h("h1", {}, "Your entries couldn't be opened"), h("p", {}, "Nothing was changed or deleted. Close the app fully and open it again. If this keeps happening, keep the app installed and ask for help before restoring a backup."), h("p", { class: "hint" }, String(e?.message || e))));
     return;
   }
-  if (L.openCrash(S.data)) S.view = "crash";
   render();
   if (!S.data.settings.welcomed) welcome();
   if (!demo) navigator.storage?.persist?.().catch(() => {});
