@@ -10,7 +10,7 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "18"; // Same number as VERSION in sw.js.
+const APP_VERSION = "19"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
 const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
@@ -337,7 +337,7 @@ function crashView() {
   if (!c) { S.view = "today"; return todayView(); }
   const lines = S.data.plan.steps.split("\n").map(s => s.trim()).filter(Boolean);
   const leave = () => { S.view = "today"; S.day = S.today; render(true); };
-  return h("div", { class: "dim" },
+  return h("div", { class: "crash-page" },
     h("div", { class: "top" }, helpBtn()),
     h("h1", { tabindex: "-1" }, "Crash saved for today"),
     h("p", { class: "hint" }, "If you still have one tomorrow, just tap the button again."),
@@ -345,9 +345,9 @@ function crashView() {
       btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(S.today), "btn soft wide", { key: "crash-details" }),
       btn("Back to Today", leave, "btn soft wide", { key: "leave" }),
       btn("I pressed this by mistake", () => takeCrashOff(S.today), "link quiet")),
-    h("h2", { class: "rest" }, "Rest now."),
+    h("section", { class: "card" }, h("h2", { class: "rest" }, "Rest now."),
     lines.length ? h("ul", { class: "plan" }, lines.map(l => h("li", {}, l))) : h("p", { class: "hint" }, "No plan written yet. You can add one in Settings on a better day."),
-    h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan."));
+    h("p", { class: "hint" }, "New or different symptoms need a doctor, not a plan.")));
 }
 
 // Everything she can say about one crash day, whenever she feels like it. Each answer saves by itself.
