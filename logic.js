@@ -406,7 +406,33 @@ export function summaryModel(data, end, count = 14, include = {}) {
     rows: (count > LONG_PERIOD ? rows.filter(r => r.day || r.crash) : rows).map(dayRow),
     rowsNote: count > LONG_PERIOD ? "Only days with something logged are listed." : "",
     details: detailLines(rows), notes,
-    footer: `${BLANK} means not answered. "Upright" means sitting with feet on the floor, standing or walking. Entries are self-reported estimates. The days before a crash, and what was going on when it started, are shown for context and are not necessarily the cause.`,
+    footer: `${BLANK} means not answered. "Upright" means sitting with feet on the floor, standing or walking. A crash day had a crash at some point; it may not have lasted all day. Entries are self-reported estimates. The days before a crash, and what was going on when it started, are shown for context and are not necessarily the cause.`,
+  };
+}
+
+// ---------- graphs ----------
+// One value from 0 to 1 per day, or null for a day without an answer. Blanks stay gaps; nothing is averaged or predicted.
+export function graphs(data, end, count) {
+  const dates = dateRange(end, count), days = dates.map(d => data.days[d] || {});
+  const longest = Math.max(16, Math.ceil(Math.max(0, ...days.map(d => d.sleep ?? 0)) / 4) * 4);
+  const levels = field => { const o = CHOICES[field]; return d => (d[field] === undefined ? null : (o.findIndex(x => x[0] === d[field]) + 1) / o.length); };
+  const span = (field, unit = "") => {
+    const seen = CHOICES[field].filter(([v]) => days.some(d => d[field] === v)).map(o => o[1]);
+    return seen.length > 1 ? `${seen[0]} to ${seen.at(-1)}${unit}` : `${seen[0]}${unit}`;
+  };
+  const slept = days.map(d => d.sleep).filter(v => v !== undefined), low = Math.min(...slept), high = Math.max(...slept);
+  const head = days.filter(d => d.headache), had = head.filter(d => d.headache !== "no").length, crashed = days.filter(d => d.crash).length;
+  const all = [
+    ["energy", "Energy", "Lots", "Almost none", levels("energy"), () => span("energy")],
+    ["sleep", "Sleep, with naps", hours(longest), hours(0), d => (d.sleep === undefined ? null : d.sleep / longest), () => (low === high ? hours(low) : `${low} to ${hours(high)}`)],
+    ["upright", "Hours upright", "8+ h", "0\u20131 h", levels("upright"), () => span("upright", " h")],
+    ["headache", "Headache", "On waking", "No", d => ({ no: 0, later: 0.5, waking: 1 }[d.headache] ?? null), () => `${had} of ${plural(head.length, "answered day")}`],
+    ["crash", "Crash", "Needed help", "Slowed down", d => (d.crash ? (d.crash.worst || 0) / 4 : null), () => plural(crashed, "day")],
+  ];
+  return {
+    dates, crash: days.map(d => !!d.crash), logged: days.filter(hasContent).length,
+    list: all.map(([key, title, top, bottom, value, range]) => ({ key, title, top, middle: key === "headache" ? "Later" : undefined, bottom, values: days.map(value), range }))
+      .filter(g => g.values.some(v => v !== null)).map(g => ({ ...g, range: g.range() })),
   };
 }
 

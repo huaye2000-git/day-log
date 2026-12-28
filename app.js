@@ -10,10 +10,10 @@ const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(
 const installed = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
 const store = demo ? sampleStore() : phoneStore();
 const todayNow = () => L.toISO(new Date());
-const APP_VERSION = "14"; // Same number as VERSION in sw.js.
+const APP_VERSION = "15"; // Same number as VERSION in sw.js.
 const newId = () => `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
 
-const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), more: false, photo: null, saveError: false };
+const S = { data: L.emptyData(), today: todayNow(), day: todayNow(), view: "today", lookEnd: todayNow(), span: 14, everyDay: false, more: false, photo: null, saveError: false };
 const app = document.getElementById("app");
 const live = document.getElementById("live");
 const toastBox = document.getElementById("toast");
@@ -151,7 +151,7 @@ const cardTitle = (ic, id, title) => h("h2", { id }, h("i", { class: "badge", "a
 function actionRow() {
   const now = S.day === S.today, here = L.crashOn(S.data, S.day), again = !L.startsCrash(S.data, S.day);
   const [label, more, act] = here ? ["Crash day", now ? "Open" : "Details", now ? openCrashView : () => crashSheet(S.day)]
-    : now ? [again ? "I'm still in a crash" : "I'm in a crash", null, pressCrash] : ["Add a crash on this day", null, addPastCrash];
+    : now ? [again ? "I still have a crash" : "I have a crash", null, pressCrash] : ["Add a crash on this day", null, addPastCrash];
   return h("div", { class: "actions" },
     h("button", { type: "button", class: `crash-btn${here ? " on" : ""}`, onclick: act, key: "crash" }, ICONS.crash(), h("span", {}, label), more ? h("em", {}, more) : null), helpBtn());
 }
@@ -340,7 +340,7 @@ function crashView() {
   return h("div", { class: "dim" },
     h("div", { class: "top" }, helpBtn()),
     h("h1", { tabindex: "-1" }, "Crash saved for today"),
-    h("p", { class: "hint" }, "If you're in one tomorrow too, just tap the button again."),
+    h("p", { class: "hint" }, "If you still have one tomorrow, just tap the button again."),
     h("div", { class: "crash-actions" },
       btn(L.hasCrashDetails(c) ? "Change the details" : "Add details (can wait)", () => crashSheet(S.today), "btn soft wide", { key: "crash-details" }),
       btn("Back to Today", leave, "btn soft wide", { key: "leave" }),
@@ -402,8 +402,29 @@ function beforeSheet(start) {
 // ---------- Look back ----------
 const pageHead = (title, ...rest) => h("header", { class: "head" }, art(), h("div", { class: "title-row" }, h("h1", { tabindex: "-1" }, title), helpBtn()), rest);
 
+// Every graph shares one timeline, with crash days shaded through all of them, so they can be read together.
+function graphCard() {
+  const g = L.graphs(S.data, S.lookEnd, S.span), n = g.dates.length;
+  const box = (i, height) => `M${i + 0.12} ${40 - height}h.76v${height}h-.76z`;
+  const shaded = g.crash.map((c, i) => (c ? `M${i} 0h1v40h-1z` : "")).join("");
+  const at = i => L.formatDate(g.dates[i]);
+  return h("section", { class: "card graphs", "aria-labelledby": "t-graphs" }, cardTitle("look", "t-graphs", "How it's been"),
+    g.list.length ? null : h("p", { class: "hint" }, "Nothing was logged in these dates, so there's nothing to show."),
+    g.list.map(x => h("figure", { key: `graph-${x.key}` },
+      h("figcaption", {}, h("h3", {}, x.title), h("span", {}, x.range)),
+      h("div", { class: "plot" }, h("div", { class: "axis", "aria-hidden": "true" }, h("span", {}, x.top), x.middle ? h("span", {}, x.middle) : null, h("span", {}, x.bottom)),
+        h("svg", { viewBox: `0 0 ${n} 40`, preserveAspectRatio: "none", role: "img", "aria-label": `${x.title}, ${at(0)} to ${at(n - 1)}: ${x.range}. Each day is listed below.` },
+          h("path", { d: shaded, class: "shade" }), h("path", { d: `M0 0H${n}M0 20H${n}M0 40H${n}`, class: "grid" }),
+          // A short stub means she answered with "none" or didn't rate it, which is different from a gap.
+          h("path", { d: x.values.map((v, i) => (v === null ? "" : box(i, Math.max(2, v * 40)))).join(""), class: "bars-fill" }))))),
+    g.list.length ? [
+      h("div", { class: "plot dates", "aria-hidden": "true" }, h("div", { class: "axis" }), h("div", {}, h("span", {}, at(0)), h("span", {}, at(Math.floor(n / 2))), h("span", {}, at(n - 1)))),
+      h("p", { class: "hint" }, g.crash.some(Boolean) ? "Shaded days are crash days. " : "", "Gaps are days without an answer. What came before a crash isn't always the cause.",
+        g.logged < 5 ? " The graphs fill in as you log more days." : "")] : null);
+}
+
 function lookView() {
-  const dates = L.dateRange(S.lookEnd, 14).reverse();
+  const dates = L.dateRange(S.lookEnd, S.span).reverse(), long = S.span > 14;
   const move = n => { S.lookEnd = L.addDays(S.lookEnd, n); if (S.lookEnd > S.today) S.lookEnd = S.today; render(); };
   // Both bars use the same 24-hour scale, so their lengths can be compared.
   const UP = { "0-1": 0.5, "2-3": 2.5, "4-5": 4.5, "6-7": 6.5, "8+": 9 };
@@ -412,12 +433,15 @@ function lookView() {
   return [
     pageHead("Look back",
       h("div", { class: "date small" },
-        h("button", { type: "button", class: "round", onclick: () => move(-14), "aria-label": "Two weeks before", key: "prev" }, ICONS.back()),
+        h("button", { type: "button", class: "round", onclick: () => move(-S.span), "aria-label": "Earlier dates", key: "prev" }, ICONS.back()),
         h("p", {}, `${L.formatDate(dates.at(-1))} – ${L.formatDate(dates[0])}`),
-        h("button", { type: "button", class: "round", onclick: () => move(14), "aria-label": "Two weeks after", disabled: S.lookEnd >= S.today, key: "next" }, ICONS.next()))),
+        h("button", { type: "button", class: "round", onclick: () => move(S.span), "aria-label": "Later dates", disabled: S.lookEnd >= S.today, key: "next" }, ICONS.next()))),
+    chips("span", L.PERIODS.slice(0, 3), v => S.span === v, v => { S.span = v; S.everyDay = false; render(); }, { cls: "three", label: "Dates to show" }),
+    graphCard(),
     btn("Doctor summary", summarySheet, "btn main wide"),
     L.backupDue(S.data, S.today) && !demo ? h("p", { class: "note-line" }, "It's been a while since a backup. ", btn("Save one", backup, "link inline")) : null,
-    h("ol", { class: "days" }, dates.map(iso => {
+    long ? btn(S.everyDay ? "Hide each day" : "Show each day", () => { S.everyDay = !S.everyDay; render(); }, "btn wide", { key: "every-day", "aria-expanded": String(S.everyDay) }) : null,
+    long && !S.everyDay ? null : h("ol", { class: "days" }, dates.filter(iso => !long || S.data.days[iso]).map(iso => {
       const crash = L.crashOn(S.data, iso), day = S.data.days[iso];
       const d = day && Object.keys(day).some(k => k !== "crash" && k !== "updatedAt") ? day : null;
       const tags = [crash ? h("span", { class: "tag" }, "Crash") : null, d?.headache && d.headache !== "no" ? h("span", { class: "tag line" }, "Headache") : null].filter(Boolean);

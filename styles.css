@@ -181,6 +181,13 @@ dialog .card { background: var(--card); }
 .tag { display: inline-block; font: 650 max(.74rem, 10.5px)/1.3 var(--font); padding: .12rem .5rem; border-radius: 99px; background: var(--accent); color: var(--on-accent); } .tag.line { display: inline-block; background: none; color: var(--text); border: 1px solid var(--line); font-weight: 500; }
 .crash-list h2 { margin-bottom: .6rem; } .crash-list .btn { background: var(--pane); }
 
+/* graphs */
+.view-look .head + .chips { margin-bottom: .8rem; } .view-look .head + .chips .chip:not([aria-pressed="true"]) { background: var(--card); }
+.graphs figure { margin: 0 0 .9rem; } .graphs figcaption { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0 .8rem; margin-bottom: .3rem; } .graphs figcaption span { color: var(--accent); font-size: max(.88rem, 11px); font-weight: 600; }
+.plot { display: grid; grid-template-columns: 3.9rem minmax(0, 1fr); gap: .5rem; } .axis { display: flex; flex-direction: column; justify-content: space-between; color: var(--muted); font-size: max(.72rem, 10.5px); line-height: 1.1; text-align: right; }
+.plot svg { display: block; width: 100%; height: max(3.6rem, 52px); } .plot .grid { fill: none; stroke: var(--line); stroke-width: 1; opacity: .35; vector-effect: non-scaling-stroke; } .plot .bars-fill { fill: var(--accent); } .plot .shade { fill: var(--accent); opacity: .2; }
+.dates { margin: -.4rem 0 .8rem; } .dates > div:last-child { display: flex; justify-content: space-between; color: var(--muted); font-size: max(.78rem, 10.5px); }
+
 /* crash screen */
 .crash-mode { background: #0a090d; color: #bdb8c4; }
 .crash-mode main { padding-bottom: calc(env(safe-area-inset-bottom) + 2rem); }
